@@ -1,0 +1,205 @@
+"""Kaggle CPU/Linux smoke: build MAXXEN from GitHub, SF19 Linux, CuteChess AppImage, run 2-game match."""
+from __future__ import annotations
+
+import glob
+import hashlib
+import json
+import os
+import platform
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO_URL = "https://github.com/xmanya26911-bit/maxxenchess.git"
+MAXXEN_REF = os.environ.get("MAXXEN_REF", "main")
+SF_URL = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz"
+SF_SHA256 = "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f"
+CC_URL = "https://github.com/cutechess/cutechess/releases/download/v1.5.1/Cute_Chess-1.5.1-x86_64.AppImage"
+ASSETS_DIR = Path("/kaggle/input/maxxen-assets")
+OUT_DIR = Path("/kaggle/working")
+WORK = Path("/tmp/maxxen_smoke")
+
+
+def run(cmd, timeout=1200, env=None, check=False, cwd=None, shell=False):
+    t0 = time.time()
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd, shell=shell)
+    dt = time.time() - t0
+    if check and r.returncode != 0:
+        raise RuntimeError(f"cmd failed rc={r.returncode} ({dt:.1f}s): {cmd}\nSTDOUT:\n{r.stdout[-2000:]}\nSTDERR:\n{r.stderr[-2000:]}")
+    return r, round(dt, 2)
+
+
+def sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(url: str, dest: Path, timeout=1800):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(
+        ["curl", "-L", "--fail", "--retry", "4", "--retry-delay", "3",
+         "--connect-timeout", "30", "--max-time", str(timeout), "-sS", "-o", str(dest), url],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"download failed {url}: rc={r.returncode} {r.stderr[:500]}")
+
+
+def find_cutechess_cli(root: Path) -> Path | None:
+    for pattern in ["**/cutechess-cli", "**/bin/cutechess-cli"]:
+        for p in root.glob(pattern):
+            if p.is_file():
+                return p
+    return None
+
+
+def main():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    WORK.mkdir(parents=True, exist_ok=True)
+    res: dict = {"started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "platform": platform.platform()}
+
+    # 1. tool check/install
+    missing = [t for t in ("git", "cmake", "ninja", "g++", "curl") if not shutil.which(t)]
+    if missing:
+        run(["apt-get", "update", "-qq"], timeout=600)
+        run(["apt-get", "install", "-y", "-qq", "git", "cmake", "ninja-build", "g++", "curl", "ca-certificates"], timeout=900, check=True)
+    ver, _ = run(["bash", "-lc", "g++ --version | head -1; cmake --version | head -1; ninja --version"], timeout=60)
+    res["tool_versions"] = ver.stdout.strip().splitlines()
+
+    # 2. clone & build maxxen
+    repo = WORK / "maxxenchess"
+    if repo.exists():
+        shutil.rmtree(repo)
+    run(["git", "clone", "--depth", "1", "--branch", MAXXEN_REF, REPO_URL, str(repo)], timeout=600, check=True)
+    rev, _ = run(["git", "-C", str(repo), "rev-parse", "HEAD"], timeout=30, check=True)
+    res["repo_commit"] = rev.stdout.strip()
+
+    # copy assets from Kaggle dataset
+    (repo / "models").mkdir(parents=True, exist_ok=True)
+    (repo / "bench" / "books").mkdir(parents=True, exist_ok=True)
+    for fname in ("maxxen1.0.0.ranker", "uho_200.epd"):
+        src = ASSETS_DIR / fname
+        if not src.is_file():
+            raise RuntimeError(f"missing asset {src}; contents={list(ASSETS_DIR.glob('*'))}")
+        dst = (repo / "models" / fname) if fname.endswith(".ranker") else (repo / "bench" / "books" / fname)
+        shutil.copy2(src, dst)
+    res["ranker_sha256"] = sha256(repo / "models" / "maxxen1.0.0.ranker")
+
+    r, dt = run(["cmake", "-S", str(repo), "-B", str(repo / "build"), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], timeout=300, check=True)
+    res["cmake_sec"] = dt
+    r, dt = run(["cmake", "--build", str(repo / "build")], timeout=900, check=True)
+    res["build_sec"] = dt
+    maxxen_bin = repo / "build" / "maxxen-1.0.0"
+    if not maxxen_bin.is_file():
+        raise RuntimeError("maxxen binary missing")
+    bin_p = subprocess.Popen([str(maxxen_bin), "--config", str(repo / "config" / "maxxen.toml")],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    bin_p.stdin.write("uci\nquit\n")
+    bin_p.stdin.flush()
+    out, err = bin_p.communicate(timeout=15)
+    res["maxxen_uciok"] = "uciok" in out
+    print("MAXXEN_UCI", res["maxxen_uciok"], "ERR", err[-500:], flush=True)
+
+    # 3. Stockfish Linux
+    sf_tar = WORK / "sf19_linux.tar.gz"
+    download(SF_URL, sf_tar, timeout=900)
+    sf_sha = sha256(sf_tar)
+    res["sf_tar_sha256"] = sf_sha
+    if sf_sha != SF_SHA256:
+        raise RuntimeError(f"SF sha mismatch {sf_sha}")
+    sf_dir = WORK / "sf19"
+    if sf_dir.exists():
+        shutil.rmtree(sf_dir)
+    sf_dir.mkdir(parents=True)
+    run(["tar", "-xzf", str(sf_tar), "-C", str(sf_dir)], timeout=300, check=True)
+    sf_cands = list(sf_dir.glob("stockfish/stockfish-linux-x86-64-universal"))
+    if not sf_cands:
+        raise RuntimeError("SF binary not found")
+    sf_bin = repo / "engines" / "stockfish-19" / "stockfish"
+    sf_bin.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(sf_cands[0], sf_bin)
+    sf_bin.chmod(sf_bin.stat().st_mode | stat.S_IEXEC)
+    p = subprocess.Popen([str(sf_bin)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p.stdin.write("uci\nisready\ngo depth 8\nquit\n")
+    p.stdin.flush()
+    out, err = p.communicate(timeout=30)
+    res["sf_uciok"] = "uciok" in out and "bestmove " in out
+    print("SF_UCIOK", res["sf_uciok"], [l for l in out.splitlines() if l.startswith("bestmove")], "ERR", err[-300:], flush=True)
+
+    # 4. CuteChess AppImage
+    cc_img = WORK / "cutechess.AppImage"
+    download(CC_URL, cc_img, timeout=900)
+    cc_img.chmod(cc_img.stat().st_mode | stat.S_IEXEC)
+    cc_extract = WORK / "cc_extract"
+    if cc_extract.exists():
+        shutil.rmtree(cc_extract)
+    cc_extract.mkdir(parents=True)
+    r, _ = run([str(cc_img), "--appimage-extract"], timeout=300, cwd=str(cc_extract))
+    res["appimage_extract_rc"] = r.returncode
+    cli = find_cutechess_cli(cc_extract)
+    res["cutechess_cli_path"] = str(cli) if cli else None
+    if not cli:
+        files = [str(x) for x in cc_extract.rglob("*") if x.is_file()][:80]
+        res["extract_files"] = files
+        raise RuntimeError(f"cutechess-cli not found in AppImage; files={files[:20]}")
+    lib_dirs = [str(p) for p in [cc_extract / "squashfs-root" / "usr" / "lib", cc_extract / "squashfs-root" / "lib"] if p.is_dir()]
+    cc_wrapper = WORK / "cutechess-cli"
+    cc_wrapper.write_text(
+        "#!/bin/bash\n"
+        + "".join(f'export LD_LIBRARY_PATH="{d}:$LD_LIBRARY_PATH"\n' for d in lib_dirs)
+        + 'export QT_QPA_PLATFORM=offscreen\n'
+        + f'exec "{cli}" "$@"\n',
+        encoding="utf-8",
+    )
+    cc_wrapper.chmod(cc_wrapper.stat().st_mode | stat.S_IEXEC)
+    r, _ = run([str(cc_wrapper), "--help"], timeout=30)
+    res["cutechess_help_rc"] = r.returncode
+    if r.returncode != 0:
+        cc_wrapper.write_text(
+            "#!/bin/bash\n"
+            + 'export QT_QPA_PLATFORM=offscreen\n'
+            + f'exec "{cc_extract / "squashfs-root" / "AppRun"}" "$@"\n',
+            encoding="utf-8",
+        )
+        r, _ = run([str(cc_wrapper), "--help"], timeout=30)
+        res["cutechess_help_rc_apprun"] = r.returncode
+    print("CUTECHESS_HELP_RC", res["cutechess_help_rc"], "PATH", cli, flush=True)
+    if res["cutechess_help_rc"] != 0 and res.get("cutechess_help_rc_apprun", 1) != 0:
+        res["cutechess_stderr"] = (r.stderr or "")[-1000:]
+        raise RuntimeError("cutechess-cli failed to run")
+
+    # 5. Run 2-game SF-only match via run_sprt
+    env = os.environ.copy()
+    env["MAXXEN_HOME"] = str(repo)
+    cmd = [
+        sys.executable, str(repo / "scripts" / "run_sprt.py"),
+        "--name", "linux_smoke_sf",
+        "--matchup", "sf_baseline",
+        "--games", "2", "--tc", "2+0.02", "--concurrency", "1",
+        "--book", str(repo / "bench" / "books" / "uho_200.epd"),
+        "--cutechess", str(cc_wrapper),
+        "--maxxen-exe", str(maxxen_bin),
+        "--sf-exe", str(sf_bin),
+        "--base-config", str(repo / "config" / "maxxen.toml"),
+        "--sf-threads", "2", "--sf-hash", "128",
+    ]
+    r, dt = run(cmd, timeout=600, env=env)
+    res["match_sec"] = dt
+    res["match_rc"] = r.returncode
+    res["match_stdout_tail"] = (r.stdout or "")[-2000:]
+    res["match_stderr_tail"] = (r.stderr or "")[-1000:]
+    print("MATCH_RC", r.returncode, res["match_stdout_tail"], flush=True)
+
+    res["success"] = bool(res.get("maxxen_uciok") and res.get("sf_uciok") and r.returncode == 0)
+    (OUT_DIR / "linux_smoke_result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+    print("LINUX_SMOKE_OK" if res["success"] else "LINUX_SMOKE_FAILED", flush=True)
+
+
+if __name__ == "__main__":
+    main()

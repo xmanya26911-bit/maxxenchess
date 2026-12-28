@@ -46,6 +46,12 @@ private:
     void* hStdinWrite_ = nullptr;
     void* hStdoutRead_ = nullptr;
     void* hStderrRead_ = nullptr;
+#ifndef _WIN32
+    int stdinFd_ = -1;
+    int stdoutFd_ = -1;
+    int stderrFd_ = -1;
+    mutable std::atomic<bool> exited_{false};
+#endif
 
     std::thread stdoutThread_;
     std::thread stderrThread_;

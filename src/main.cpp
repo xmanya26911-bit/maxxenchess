@@ -2,11 +2,15 @@
 #include "maxxen/engine_supervisor.hpp"
 #include "maxxen/time_manager.hpp"
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -52,6 +56,7 @@ std::vector<std::string> splitSpaces(const std::string& s) {
     return out;
 }
 
+#ifdef _WIN32
 std::string wideToUtf8(const std::wstring& w) {
     if (w.empty()) return {};
     int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
@@ -60,6 +65,7 @@ std::string wideToUtf8(const std::wstring& w) {
     WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
     return out;
 }
+#endif
 
 std::string detectHome() {
     if (const char* env = std::getenv("MAXXEN_HOME")) {
@@ -67,6 +73,7 @@ std::string detectHome() {
             return std::filesystem::path(env).lexically_normal().string();
         }
     }
+#ifdef _WIN32
     wchar_t buf[MAX_PATH];
     DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
@@ -77,6 +84,19 @@ std::string detectHome() {
         }
         if (!parent.empty()) return parent.string();
     }
+#else
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        std::filesystem::path exePath(buf);
+        auto parent = exePath.parent_path();
+        if (parent.filename() == "build") {
+            return parent.parent_path().string();
+        }
+        if (!parent.empty()) return parent.string();
+    }
+#endif
     return std::filesystem::current_path().string();
 }
 
@@ -102,7 +122,11 @@ public:
         std::string err;
         cfg_ = loadConfig(configPath_, home_, found, err);
         if (!found) logErr(err);
+#ifdef _WIN32
         pid_ = static_cast<int>(_getpid());
+#else
+        pid_ = static_cast<int>(::getpid());
+#endif
         sup_ = std::make_unique<EngineSupervisor>(cfg_, pid_);
     }
 

@@ -1,0 +1,15 @@
+{
+  "id": "frmaxxen/maxxen-linux-smoke",
+  "title": "Maxxen Linux Smoke",
+  "code_file": "linux_smoke.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "frmaxxen/maxxen-assets"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

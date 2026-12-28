@@ -1,15 +1,27 @@
 #include "maxxen/process.hpp"
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-
 #include <algorithm>
 #include <chrono>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace maxxen {
+
+#ifdef _WIN32
 
 namespace {
 
@@ -109,7 +121,6 @@ bool Process::start(const std::string& exePath,
                              nullptr, cwd, &si, &pi);
     DWORD lastErr = GetLastError();
 
-    // Parent must not keep child ends of the pipes.
     CloseHandle(stdinRead);
     CloseHandle(stdoutWrite);
     CloseHandle(stderrWrite);
@@ -129,6 +140,11 @@ bool Process::start(const std::string& exePath,
     started_ = true;
     eof_.store(false);
     stdoutRemainder_.clear();
+    {
+        std::lock_guard<std::mutex> lk(queueMutex_);
+        lines_.clear();
+        stdoutRemainder_.clear();
+    }
     {
         std::lock_guard<std::mutex> lk(stderrMutex_);
         stderrTail_.clear();
@@ -278,5 +294,251 @@ void Process::shutdown(int graceMs) {
     pid_ = 0;
     eof_.store(true);
 }
+
+#else  // POSIX (Linux/macOS)
+
+namespace {
+
+void setCloExec(int fd) {
+    int flags = fcntl(fd, F_GETFD, 0);
+    if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+}
+
+void closeFd(int& fd) {
+    if (fd >= 0) {
+        ::close(fd);
+        fd = -1;
+    }
+}
+
+}  // namespace
+
+Process::~Process() {
+    shutdown(300);
+}
+
+bool Process::start(const std::string& exePath,
+                    const std::vector<std::string>& args,
+                    const std::string& workDir,
+                    std::string& err) {
+    if (started_) {
+        shutdown(200);
+    }
+
+    int inPipe[2] = {-1, -1};
+    int outPipe[2] = {-1, -1};
+    int errPipe[2] = {-1, -1};
+    if (::pipe(inPipe) != 0 || ::pipe(outPipe) != 0 || ::pipe(errPipe) != 0) {
+        err = "pipe() failed: " + std::string(std::strerror(errno));
+        if (inPipe[0] >= 0) { ::close(inPipe[0]); ::close(inPipe[1]); }
+        if (outPipe[0] >= 0) { ::close(outPipe[0]); ::close(outPipe[1]); }
+        if (errPipe[0] >= 0) { ::close(errPipe[0]); ::close(errPipe[1]); }
+        return false;
+    }
+    setCloExec(inPipe[1]);
+    setCloExec(outPipe[0]);
+    setCloExec(errPipe[0]);
+
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        err = "fork() failed: " + std::string(std::strerror(errno));
+        ::close(inPipe[0]); ::close(inPipe[1]);
+        ::close(outPipe[0]); ::close(outPipe[1]);
+        ::close(errPipe[0]); ::close(errPipe[1]);
+        return false;
+    }
+    if (pid == 0) {
+        ::dup2(inPipe[0], STDIN_FILENO);
+        ::dup2(outPipe[1], STDOUT_FILENO);
+        ::dup2(errPipe[1], STDERR_FILENO);
+        ::close(inPipe[0]); ::close(inPipe[1]);
+        ::close(outPipe[0]); ::close(outPipe[1]);
+        ::close(errPipe[0]); ::close(errPipe[1]);
+        if (!workDir.empty()) {
+            if (::chdir(workDir.c_str()) != 0) {
+                // Best effort: continue from current working directory.
+            }
+        }
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 2);
+        argv.push_back(const_cast<char*>(exePath.c_str()));
+        for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+        ::execvp(exePath.c_str(), argv.data());
+        ::_exit(127);
+    }
+
+    ::close(inPipe[0]);
+    ::close(outPipe[1]);
+    ::close(errPipe[1]);
+
+    stdinFd_ = inPipe[1];
+    stdoutFd_ = outPipe[0];
+    stderrFd_ = errPipe[0];
+    pid_ = static_cast<uint32_t>(pid);
+    started_ = true;
+    eof_.store(false);
+    exited_.store(false);
+    {
+        std::lock_guard<std::mutex> lk(queueMutex_);
+        lines_.clear();
+        stdoutRemainder_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(stderrMutex_);
+        stderrTail_.clear();
+    }
+    stdoutThread_ = std::thread(&Process::stdoutLoop, this);
+    stderrThread_ = std::thread(&Process::stderrLoop, this);
+    return true;
+}
+
+bool Process::sendLine(const std::string& line) {
+    std::lock_guard<std::mutex> lk(writeMutex_);
+    if (stdinFd_ < 0) return false;
+    std::string data = line;
+    data.push_back('\n');
+    size_t off = 0;
+    while (off < data.size()) {
+        ssize_t n = ::write(stdinFd_, data.data() + off, data.size() - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        off += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+LineResult Process::waitLine(std::string& out, int timeoutMs) {
+    std::unique_lock<std::mutex> lk(queueMutex_);
+    auto pred = [this] { return !lines_.empty() || eof_.load(); };
+    if (timeoutMs < 0) {
+        queueCv_.wait(lk, pred);
+    } else {
+        if (!queueCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs), pred)) {
+            return LineResult::Timeout;
+        }
+    }
+    if (!lines_.empty()) {
+        out = std::move(lines_.front());
+        lines_.pop_front();
+        return LineResult::Line;
+    }
+    return LineResult::Eof;
+}
+
+bool Process::isRunning() const {
+    if (!started_ || pid_ == 0) return false;
+    if (exited_.load()) return false;
+    int status = 0;
+    pid_t r = ::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG);
+    if (r == static_cast<pid_t>(pid_)) {
+        exited_.store(true);
+        return false;
+    }
+    if (r < 0 && errno == ECHILD) {
+        exited_.store(true);
+        return false;
+    }
+    return true;
+}
+
+std::string Process::stderrTail() const {
+    std::lock_guard<std::mutex> lk(stderrMutex_);
+    return stderrTail_;
+}
+
+void Process::stdoutLoop() {
+    char buf[4096];
+    int fd = stdoutFd_;
+    while (fd >= 0) {
+        ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        {
+            std::lock_guard<std::mutex> lk(queueMutex_);
+            stdoutRemainder_.append(buf, static_cast<size_t>(n));
+            size_t pos;
+            while ((pos = stdoutRemainder_.find('\n')) != std::string::npos) {
+                std::string line = stdoutRemainder_.substr(0, pos);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                lines_.push_back(std::move(line));
+                stdoutRemainder_.erase(0, pos + 1);
+            }
+        }
+        queueCv_.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lk(queueMutex_);
+        if (!stdoutRemainder_.empty()) {
+            if (stdoutRemainder_.back() == '\r') stdoutRemainder_.pop_back();
+            lines_.push_back(std::move(stdoutRemainder_));
+            stdoutRemainder_.clear();
+        }
+        eof_.store(true);
+    }
+    queueCv_.notify_all();
+}
+
+void Process::stderrLoop() {
+    char buf[4096];
+    int fd = stderrFd_;
+    while (fd >= 0) {
+        ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        std::lock_guard<std::mutex> lk(stderrMutex_);
+        stderrTail_.append(buf, static_cast<size_t>(n));
+        constexpr size_t kMaxTail = 4096;
+        if (stderrTail_.size() > kMaxTail) {
+            stderrTail_.erase(0, stderrTail_.size() - kMaxTail);
+        }
+    }
+}
+
+void Process::shutdown(int graceMs) {
+    if (!started_) return;
+    if (isRunning() && graceMs > 0) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(graceMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (!isRunning()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(writeMutex_);
+        closeFd(stdinFd_);
+    }
+    if (isRunning()) {
+        ::kill(static_cast<pid_t>(pid_), SIGTERM);
+        for (int i = 0; i < 50 && isRunning(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (isRunning()) {
+            ::kill(static_cast<pid_t>(pid_), SIGKILL);
+            int status = 0;
+            ::waitpid(static_cast<pid_t>(pid_), &status, 0);
+            exited_.store(true);
+        }
+    }
+    if (stdoutThread_.joinable()) stdoutThread_.join();
+    if (stderrThread_.joinable()) stderrThread_.join();
+    closeFd(stdoutFd_);
+    closeFd(stderrFd_);
+    started_ = false;
+    pid_ = 0;
+    eof_.store(true);
+    exited_.store(true);
+}
+
+#endif
 
 }  // namespace maxxen
