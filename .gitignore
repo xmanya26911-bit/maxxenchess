@@ -1,0 +1,32 @@
+# Build outputs
+/build/
+/out/
+
+# Portable tools and downloads (lives on D:, archived by hash in H: lake)
+/tools/
+
+# Engine binaries and weights (pinned in config/baselines.lock; archived on H:)
+/engines/**/*
+!/engines/**/.gitkeep
+!/engines/**/README.md
+
+# Trained ranker weights and checkpoints (archived on H: / release assets)
+/models/*.ranker
+/models/*.onnx
+/models/*.bin
+
+# Bench runtime outputs
+/bench/results/*
+!/bench/results/.gitkeep
+/bench/cutechess/*
+!/bench/cutechess/.gitkeep
+/bench/books/*
+!/bench/books/.gitkeep
+
+# Staging area before pushing checksummed shards to H:
+/stage/*
+!/stage/.gitkeep
+
+# Python cache
+__pycache__/
+*.pyc

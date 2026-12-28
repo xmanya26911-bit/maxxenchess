@@ -1,0 +1,49 @@
+# MAXXEN 1.0.0 runtime configuration template.
+# Copy to config/maxxen.toml and adjust hardware-specific values per machine profile.
+
+[identity]
+name = "MAXXEN 1.0.0"
+version = "1.0.0"
+baseline_lock = "config/baselines.lock"
+
+[engines.stockfish]
+enabled = true
+path = "engines/stockfish-19/stockfish.exe"
+threads = 4
+hash_mb = 1536
+multipv = 5
+nodes_limit = 0
+
+[engines.lc0]
+enabled = true
+path = "engines/lc0/lc0.exe"
+backend = "cuda-fp16"
+weights = "engines/lc0/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz"
+threads = 2
+minibatch_size = 16
+max_collision_events = 0
+multipv = 3
+visits_limit = 0
+
+[fusion]
+mode = "hybrid"
+disagreement_eval_gap_cp = 80
+consensus_early_stop = true
+syzygy_dir = "bench/syzygy"
+syzygy_pieces = 5
+opening_book = "bench/books/maXXen_fixed_book.bin"
+
+[ranker]
+enabled = true
+model = "models/maxxen1.0.0.ranker"
+schema_version = 1
+confidence_fallback_threshold = 0.45
+tactical_floor_cp = -300
+weight_ranker = 0.55
+weight_sf = 0.25
+weight_lc0 = 0.20
+
+[data]
+stage_dir = "D:/MAXXENCHESS/stage"
+lake_root = "H:/MAXXENCHESS"
+log_disagreements = true

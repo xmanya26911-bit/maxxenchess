@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://maxxen.chess/schemas/manifest_v1.json",
+  "title": "MAXXEN Data Lake Manifest v1",
+  "type": "object",
+  "required": ["dataset_id", "tier", "schema_version", "created_utc", "shards"],
+  "properties": {
+    "dataset_id": { "type": "string" },
+    "tier": { "type": "string" },
+    "schema_version": { "type": "integer" },
+    "created_utc": { "type": "string" },
+    "generator_git_commit": { "type": ["string", "null"] },
+    "baseline_lock_hash": { "type": ["string", "null"] },
+    "record_count": { "type": ["integer", "null"] },
+    "parent_manifest_id": { "type": ["string", "null"] },
+    "shards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "bytes", "sha256"],
+        "properties": {
+          "file": { "type": "string" },
+          "bytes": { "type": "integer" },
+          "rows": { "type": ["integer", "null"] },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    }
+  }
+}

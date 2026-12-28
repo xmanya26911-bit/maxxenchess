@@ -1,0 +1,136 @@
+{
+  "lock_version": 1,
+  "locked_utc": "2026-12-28T17:50:48Z",
+  "project": "MAXXEN 1.0.0",
+  "closure": "M0 immutable baselines",
+  "engines": {
+    "stockfish": {
+      "release_tag": "sf_19",
+      "release_name": "Stockfish 19",
+      "release_published_utc": "2026-09-05T08:33:17Z",
+      "commit": "edb0d9db6731067ec50ce619ff372b463bc4dd5d",
+      "binary_path": "engines/stockfish-19/stockfish.exe",
+      "binary_bytes": 103046300,
+      "binary_sha256": "45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0",
+      "upstream_asset": "stockfish-windows-x86-64-universal.zip",
+      "upstream_asset_sha256": "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7",
+      "nnue_file": "nn-1a298aa575a0.nnue",
+      "nnue_path": "engines/stockfish-19/nn-1a298aa575a0.nnue",
+      "nnue_bytes": 98511183,
+      "nnue_sha256": "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2",
+      "nnue_architecture": "SFNNv16 (86896, 1024, 32, 32, 1)"
+    },
+    "lc0": {
+      "pinned_commit": "fbe586b620f4658bbfafb65fc707fb15320125ff",
+      "pinned_commit_date_utc": "2026-12-28T02:33:26Z",
+      "pinned_commit_note": "Latest LeelaChessZero/lc0 master commit at lock time. Primary CUDA SPRT baseline is built from source at this exact commit.",
+      "official_rc_tag": "v0.33.0-rc0",
+      "official_rc_commit": "9f45ea446baf9ce55e299250cde3053b7e93a035",
+      "official_stable_tag": "v0.32.1",
+      "official_stable_commit": "fd71a2d921b689c5f479d3227c3806c8e272d9c5",
+      "sprt_backend": "cuda-fp16",
+      "minibatch_size": 16,
+      "primary_net_file": "BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz",
+      "primary_net_path": "engines/lc0/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz",
+      "primary_net_bytes": 382645315,
+      "primary_net_sha256": "e6ada9d6c4a769bfab3aa0848d82caeb809aa45f83e6c605fc58a31d21bdd618",
+      "primary_net_upstream_url": "https://storage.lczero.org/files/networks-contrib/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz",
+      "primary_net_mirror_url": "https://huggingface.co/notune/lc0-nets-backup/resolve/main/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz",
+      "primary_net_note": "Official bestnets page (updated 2026-10-09) states BT4-it332 is sent to TCEC/CCC. Verified exact byte size, gzip CRC, and sampled middle 16 KiB byte-range match against storage.lczero.org (other sampled ranges timed out on slow official origin).",
+      "smoke_net_file": "t1-256x10-distilled-swa-2432500.pb.gz",
+      "smoke_net_path": "engines/lc0/t1-256x10-distilled-swa-2432500.pb.gz",
+      "smoke_net_bytes": 37118673,
+      "smoke_net_sha256": "bc27a6cae8ad36f2b9a80a6ad9dabb0d6fda25b1e7f481a79bc359e14f563406",
+      "local_smoke_binary": {
+        "path": "engines/lc0/onnx-dml/lc0.exe",
+        "bytes": 1740288,
+        "sha256": "c074d3acf77f1f38da204984df869c2eda426670141bf3779c59d86c398b60e4",
+        "release_tag": "v0.33.0-rc0",
+        "release_commit": "9f45ea446baf9ce55e299250cde3053b7e93a035",
+        "asset": "lc0-v0.33.0-rc0-windows-onnx-dml.zip",
+        "asset_sha256": "82eddf0be2f224ef71e7dc16a3604a427f9f1727d08a83ddb98c21871bd0eb27",
+        "smoke_args": [
+          "--backend=onnx-cpu"
+        ],
+        "note": "Local Windows protocol smoke build only (no NVIDIA CUDA GPU on local host). Primary SPRT CUDA baseline uses pinned master commit on Kaggle/Linux."
+      }
+    }
+  },
+  "opening_book": {
+    "file": "UHO_Lichess_4852_v1.epd",
+    "path": "bench/books/UHO_Lichess_4852_v1.epd",
+    "bytes": 174889110,
+    "positions": 2632036,
+    "sha256": "7a7f6470615a69c6cf23d565417701d38732876f480af90d67b42abade35644a",
+    "upstream_asset": "UHO_Lichess_4852_v1.epd.zip",
+    "upstream_asset_sha256": "4e298f11e8acfa106babe02968f2e61582145e7874c59284690b20b9650e0e07",
+    "source": "https://github.com/official-stockfish/books"
+  },
+  "match_harness": {
+    "name": "cutechess-cli",
+    "version": "1.5.1",
+    "path": "bench/cutechess/cutechess-1.5.1-win64/cutechess-cli.exe",
+    "bytes": 946176,
+    "sha256": "8889f9582dc688c567704cf083f6025baf77f791cde903698c70b3420caf5d7e",
+    "release_zip": "cutechess-1.5.1-win64.zip",
+    "release_zip_sha256": "048942ca3473db860cb914fe94108da37051f693f47e368688ec6ec450f924bc",
+    "sprt_elo0": 0,
+    "sprt_elo1": 10,
+    "sprt_alpha": 0.05,
+    "sprt_beta": 0.05
+  },
+  "syzygy": {
+    "pieces": 5,
+    "status": "pending-M2-download",
+    "path": "bench/syzygy"
+  },
+  "ranker": {
+    "model_file": "maxxen1.0.0.ranker",
+    "schema_version": 1,
+    "status": "pending-M4-training"
+  },
+  "artifacts": [
+    {
+      "role": "stockfish_binary",
+      "path": "engines/stockfish-19/stockfish.exe",
+      "bytes": 103046300,
+      "sha256": "45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0"
+    },
+    {
+      "role": "stockfish_nnue",
+      "path": "engines/stockfish-19/nn-1a298aa575a0.nnue",
+      "bytes": 98511183,
+      "sha256": "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
+    },
+    {
+      "role": "lc0_smoke_binary",
+      "path": "engines/lc0/onnx-dml/lc0.exe",
+      "bytes": 1740288,
+      "sha256": "c074d3acf77f1f38da204984df869c2eda426670141bf3779c59d86c398b60e4"
+    },
+    {
+      "role": "lc0_smoke_net",
+      "path": "engines/lc0/t1-256x10-distilled-swa-2432500.pb.gz",
+      "bytes": 37118673,
+      "sha256": "bc27a6cae8ad36f2b9a80a6ad9dabb0d6fda25b1e7f481a79bc359e14f563406"
+    },
+    {
+      "role": "lc0_primary_net",
+      "path": "engines/lc0/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz",
+      "bytes": 382645315,
+      "sha256": "e6ada9d6c4a769bfab3aa0848d82caeb809aa45f83e6c605fc58a31d21bdd618"
+    },
+    {
+      "role": "opening_book",
+      "path": "bench/books/UHO_Lichess_4852_v1.epd",
+      "bytes": 174889110,
+      "sha256": "7a7f6470615a69c6cf23d565417701d38732876f480af90d67b42abade35644a"
+    },
+    {
+      "role": "match_harness",
+      "path": "bench/cutechess/cutechess-1.5.1-win64/cutechess-cli.exe",
+      "bytes": 946176,
+      "sha256": "8889f9582dc688c567704cf083f6025baf77f791cde903698c70b3420caf5d7e"
+    }
+  ]
+}

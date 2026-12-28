@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://maxxen.chess/schemas/candidate_record_v1.json",
+  "title": "MAXXEN CandidateRecord v1",
+  "type": "object",
+  "required": ["schema_version", "record_id", "game_id", "ply", "fen", "candidates", "is_disagreement"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "record_id": { "type": "string" },
+    "game_id": { "type": "string" },
+    "ply": { "type": "integer", "minimum": 0 },
+    "fen": { "type": "string" },
+    "move_history_hash": { "type": "string" },
+    "phase": { "type": "string", "enum": ["opening", "middlegame", "endgame", "tactical"] },
+    "is_disagreement": { "type": "boolean" },
+    "disagreement_reason": { "type": "string" },
+    "engine_lock_hash": { "type": "string" },
+    "time_budget_ms": { "type": "integer" },
+    "candidates": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["move_uci"],
+        "properties": {
+          "move_uci": { "type": "string" },
+          "sf19_rank": { "type": ["integer", "null"] },
+          "sf19_cp": { "type": ["integer", "null"] },
+          "sf19_mate": { "type": ["integer", "null"] },
+          "sf19_depth": { "type": ["integer", "null"] },
+          "sf19_pv": { "type": ["array", "null"], "items": { "type": "string" } },
+          "lc0_rank": { "type": ["integer", "null"] },
+          "lc0_policy": { "type": ["number", "null"] },
+          "lc0_q": { "type": ["number", "null"] },
+          "lc0_wdl": { "type": ["array", "null"], "items": { "type": "number" } },
+          "lc0_visits": { "type": ["integer", "null"] },
+          "syzygy_wdl": { "type": ["integer", "null"] },
+          "syzygy_dtz": { "type": ["integer", "null"] },
+          "tactical_flags": { "type": ["array", "null"], "items": { "type": "string" } }
+        }
+      }
+    },
+    "labels": {
+      "type": "object",
+      "properties": {
+        "oracle_best_move": { "type": ["string", "null"] },
+        "oracle_scores": { "type": ["object", "null"] },
+        "game_outcome_wdl": { "type": ["number", "null"] },
+        "label_source": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
