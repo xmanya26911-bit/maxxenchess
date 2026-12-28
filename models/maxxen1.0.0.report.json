@@ -1,0 +1,73 @@
+{
+  "train_records": 432,
+  "val_records": 75,
+  "test_records": 92,
+  "feature_dim": 28,
+  "hidden_dim": 32,
+  "epochs": 80,
+  "temperature": 12.0,
+  "model_path": "D:\\MAXXENCHESS\\models\\maxxen1.0.0.ranker",
+  "elapsed_sec": 2.8,
+  "val_metrics": {
+    "count": 75,
+    "loss": 1.29017,
+    "exact_top1_acc": 0.7467,
+    "optimal_tie_acc": 0.9867,
+    "mean_regret_model": 6.7e-05,
+    "mean_regret_sf_top1": 6.7e-05
+  },
+  "test_metrics": {
+    "count": 92,
+    "loss": 1.33967,
+    "exact_top1_acc": 0.6848,
+    "optimal_tie_acc": 0.9674,
+    "mean_regret_model": 0.0005,
+    "mean_regret_sf_top1": 0.0005
+  },
+  "train_metrics": {
+    "count": 432,
+    "loss": 1.36788,
+    "exact_top1_acc": 0.6366,
+    "optimal_tie_acc": 0.9792,
+    "mean_regret_model": 0.000528,
+    "mean_regret_sf_top1": 0.000888
+  },
+  "history_tail": [
+    {
+      "epoch": 60,
+      "train_loss": 1.36406,
+      "val": {
+        "count": 75,
+        "loss": 1.29222,
+        "exact_top1_acc": 0.44,
+        "optimal_tie_acc": 0.96,
+        "mean_regret_model": 0.000107,
+        "mean_regret_sf_top1": 6.7e-05
+      }
+    },
+    {
+      "epoch": 70,
+      "train_loss": 1.37188,
+      "val": {
+        "count": 75,
+        "loss": 1.29235,
+        "exact_top1_acc": 0.5333,
+        "optimal_tie_acc": 0.9733,
+        "mean_regret_model": 7.3e-05,
+        "mean_regret_sf_top1": 6.7e-05
+      }
+    },
+    {
+      "epoch": 80,
+      "train_loss": 1.36372,
+      "val": {
+        "count": 75,
+        "loss": 1.29207,
+        "exact_top1_acc": 0.6267,
+        "optimal_tie_acc": 0.9733,
+        "mean_regret_model": 7.3e-05,
+        "mean_regret_sf_top1": 6.7e-05
+      }
+    }
+  ]
+}

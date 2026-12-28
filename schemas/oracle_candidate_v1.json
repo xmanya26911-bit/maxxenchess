@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://maxxen.chess/schemas/oracle_candidate_v1.json",
+  "title": "MAXXEN Oracle Candidate Dataset v1",
+  "type": "object",
+  "required": ["schema_version", "position_id", "game_id", "opening_family", "ply", "fen", "phase", "split", "candidates", "oracle_best_move", "label_source"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "position_id": { "type": "string" },
+    "game_id": { "type": "string" },
+    "opening_family": { "type": "string" },
+    "ply": { "type": "integer", "minimum": 0 },
+    "fen": { "type": "string" },
+    "phase": { "type": "string", "enum": ["opening", "middlegame", "endgame", "tactical"] },
+    "split": { "type": "string", "enum": ["train", "val", "test"] },
+    "source": { "type": ["string", "null"] },
+    "oracle_best_move": { "type": "string" },
+    "label_source": { "type": "string" },
+    "candidates": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["move_uci", "sf_rank", "oracle_cp_mover", "oracle_expected"],
+        "properties": {
+          "move_uci": { "type": "string" },
+          "sf_rank": { "type": "integer", "minimum": 1 },
+          "sf_cp": { "type": ["integer", "null"] },
+          "sf_mate": { "type": ["integer", "null"] },
+          "sf_depth": { "type": ["integer", "null"] },
+          "sf_pv": { "type": ["array", "null"], "items": { "type": "string" } },
+          "sf_wdl": { "type": ["array", "null"], "items": { "type": "number" } },
+          "oracle_cp_mover": { "type": "integer" },
+          "oracle_mate_mover": { "type": ["integer", "null"] },
+          "oracle_expected": { "type": "number" },
+          "syzygy_wdl": { "type": ["integer", "null"] },
+          "syzygy_dtz": { "type": ["integer", "null"] }
+        }
+      }
+    }
+  }
+}

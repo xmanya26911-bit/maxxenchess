@@ -1,0 +1,13 @@
+{
+  "id": "maxxenchess/lc0-cuda-build-test",
+  "title": "Lc0 CUDA Build Test",
+  "code_file": "lc0_cuda_build_test.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": []
+}

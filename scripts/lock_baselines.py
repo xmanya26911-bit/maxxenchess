@@ -147,8 +147,29 @@ def main() -> int:
         },
         "syzygy": {
             "pieces": 5,
-            "status": "pending-M2-download",
+            "status": "active",
             "path": "bench/syzygy",
+            "file_count": 290,
+            "total_bytes": 983957920,
+            "manifest": "bench/syzygy/syzygy_345_manifest.json",
+            "manifest_sha256": (
+                sha256_file(D_ROOT / "bench/syzygy/syzygy_345_manifest.json")
+                if (D_ROOT / "bench/syzygy/syzygy_345_manifest.json").is_file()
+                else None
+            ),
+            "source": "https://tablebase.lichess.ovh/tables/standard/ (3-4-5-wdl + 3-4-5-dtz)",
+        },
+        "vendored": {
+            "chess_library": {
+                "repo": "Disservin/chess-library",
+                "commit": "19b1ba5988df79135383892bd9c5131a7d2ce7b8",
+                "path": "third_party/chess/chess.hpp",
+                "sha256": (
+                    sha256_file(D_ROOT / "third_party/chess/chess.hpp")
+                    if (D_ROOT / "third_party/chess/chess.hpp").is_file()
+                    else None
+                ),
+            }
         },
         "ranker": {
             "model_file": "maxxen1.0.0.ranker",

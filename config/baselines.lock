@@ -1,6 +1,6 @@
 {
   "lock_version": 1,
-  "locked_utc": "2026-12-28T17:50:48Z",
+  "locked_utc": "2026-12-28T18:33:13Z",
   "project": "MAXXEN 1.0.0",
   "closure": "M0 immutable baselines",
   "engines": {
@@ -81,8 +81,21 @@
   },
   "syzygy": {
     "pieces": 5,
-    "status": "pending-M2-download",
-    "path": "bench/syzygy"
+    "status": "active",
+    "path": "bench/syzygy",
+    "file_count": 290,
+    "total_bytes": 983957920,
+    "manifest": "bench/syzygy/syzygy_345_manifest.json",
+    "manifest_sha256": "21a31e2aee9b01646c0c19cd0f426aea948ab8e20638d7190d99a4e9d0d7f42c",
+    "source": "https://tablebase.lichess.ovh/tables/standard/ (3-4-5-wdl + 3-4-5-dtz)"
+  },
+  "vendored": {
+    "chess_library": {
+      "repo": "Disservin/chess-library",
+      "commit": "19b1ba5988df79135383892bd9c5131a7d2ce7b8",
+      "path": "third_party/chess/chess.hpp",
+      "sha256": "8fe32a50b9a4ceab155ed357230679067d9331867dc433b126631f3360b20a26"
+    }
   },
   "ranker": {
     "model_file": "maxxen1.0.0.ranker",
