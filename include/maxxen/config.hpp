@@ -1,5 +1,7 @@
 #pragma once
 
+#include "maxxen/fusion.hpp"
+
 #include <string>
 #include <vector>
 
@@ -19,16 +21,22 @@ struct EngineConfig {
     int move_overhead_ms = 30;
     int ready_timeout_ms = 30000;
     int search_grace_ms = 500;
+    std::string syzygy_dir;         // Stockfish SyzygyPath (optional)
+    int syzygy_pieces = 5;
 };
 
 struct Config {
     std::string home;               // MAXXEN_HOME absolute path
     std::string config_path;        // TOML file loaded
+    std::string baseline_lock_path; // resolved baselines.lock path
     std::string primary = "stockfish";
     int move_overhead_ms = 30;
     std::string log_level = "error";
     EngineConfig stockfish;
     EngineConfig lc0;
+    FusionConfig fusion;
+    std::string syzygy_dir;
+    int syzygy_pieces = 5;
 };
 
 std::string expandVars(const std::string& input, const std::string& home);

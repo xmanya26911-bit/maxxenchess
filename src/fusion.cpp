@@ -1,0 +1,460 @@
+#include "maxxen/fusion.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+namespace maxxen {
+
+namespace {
+
+constexpr double kLogisticK = 0.00368208;
+
+std::vector<std::string> splitSpaces(const std::string& s) {
+    std::istringstream iss(s);
+    std::vector<std::string> out;
+    std::string tok;
+    while (iss >> tok) out.push_back(tok);
+    return out;
+}
+
+bool validMove(const std::string& m) {
+    return !m.empty() && m != "0000" && m != "(none)";
+}
+
+double clamp01(double v) {
+    return std::max(0.0, std::min(1.0, v));
+}
+
+double expectedFromSfFields(bool hasMate, int mate, bool hasCp, int cp) {
+    if (hasMate) {
+        if (mate > 0) return 1.0;
+        if (mate < 0) return 0.0;
+        return 0.5;
+    }
+    if (hasCp) return expectedFromCp(cp);
+    return 0.5;
+}
+
+double expectedFromLc0Fields(const FusedCandidate& f) {
+    if (f.lc0HasWdl) {
+        return clamp01(f.lc0Wdl[0] + 0.5 * f.lc0Wdl[1]);
+    }
+    if (f.lc0HasMate) {
+        if (f.lc0Mate > 0) return 1.0;
+        if (f.lc0Mate < 0) return 0.0;
+        return 0.5;
+    }
+    if (f.lc0HasCp) return expectedFromCp(f.lc0Cp);
+    return 0.5;
+}
+
+void addUniqueFlag(std::vector<std::string>& flags, const std::string& f) {
+    if (std::find(flags.begin(), flags.end(), f) == flags.end()) flags.push_back(f);
+}
+
+std::vector<std::string> analyzeMoveFlags(const chess::Board& board, const std::string& moveStr) {
+    std::vector<std::string> flags;
+    if (!validMove(moveStr)) return flags;
+    try {
+        chess::Move m = chess::uci::uciToMove(board, moveStr);
+        if (m == chess::Move::NO_MOVE || !board.isLegal(m)) return flags;
+        if (board.isCapture(m)) flags.push_back("capture");
+        if (m.typeOf() == chess::Move::PROMOTION) flags.push_back("promotion");
+        if (m.typeOf() == chess::Move::CASTLING) flags.push_back("castle");
+        if (m.typeOf() == chess::Move::ENPASSANT) flags.push_back("enpassant");
+        chess::Board after = board;
+        after.makeMove(m);
+        if (after.inCheck()) flags.push_back("check");
+    } catch (...) {
+        // Illegal or unparsable move token: no flags.
+    }
+    return flags;
+}
+
+}  // namespace
+
+double expectedFromCp(int cp) {
+    double v = 1.0 / (1.0 + std::exp(-kLogisticK * static_cast<double>(cp)));
+    return clamp01(v);
+}
+
+double cpFromExpected(double expScore) {
+    double e = std::max(0.0005, std::min(0.9995, expScore));
+    double cp = std::log(e / (1.0 - e)) / kLogisticK;
+    return std::max(-3000.0, std::min(3000.0, cp));
+}
+
+std::string normalizeMoveToken(const std::string& move) {
+    std::string out;
+    out.reserve(move.size());
+    for (char c : move) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+PositionFeatures extractPositionFeatures(const std::string& positionCmd, std::string& err) {
+    PositionFeatures pos;
+    auto tokens = splitSpaces(positionCmd);
+    if (tokens.size() < 2 || tokens[0] != "position") {
+        err = "invalid position command";
+        return pos;
+    }
+
+    size_t moveStart = tokens.size();
+    if (tokens[1] == "startpos") {
+        pos.board = chess::Board();
+        for (size_t i = 2; i < tokens.size(); ++i) {
+            if (tokens[i] == "moves") {
+                moveStart = i + 1;
+                break;
+            }
+        }
+    } else if (tokens[1] == "fen") {
+        std::vector<std::string> fenParts;
+        size_t i = 2;
+        for (; i < tokens.size() && tokens[i] != "moves"; ++i) {
+            fenParts.push_back(tokens[i]);
+        }
+        if (i < tokens.size() && tokens[i] == "moves") moveStart = i + 1;
+        if (fenParts.size() < 4) {
+            err = "incomplete FEN in position command";
+            return pos;
+        }
+        while (fenParts.size() < 6) {
+            fenParts.push_back(fenParts.size() == 4 ? "0" : "1");
+        }
+        std::string fen;
+        for (size_t k = 0; k < fenParts.size(); ++k) {
+            if (k) fen.push_back(' ');
+            fen += fenParts[k];
+        }
+        try {
+            pos.board = chess::Board(fen);
+        } catch (const std::exception& e) {
+            err = std::string("FEN parse failed: ") + e.what();
+            return pos;
+        }
+    } else {
+        err = "unsupported position form";
+        return pos;
+    }
+
+    for (size_t i = moveStart; i < tokens.size(); ++i) {
+        try {
+            chess::Move m = chess::uci::uciToMove(pos.board, tokens[i]);
+            if (m == chess::Move::NO_MOVE || !pos.board.isLegal(m)) {
+                err = "illegal move token in position: " + tokens[i];
+                break;
+            }
+            pos.board.makeMove(m);
+        } catch (const std::exception& e) {
+            err = std::string("move apply failed (") + tokens[i] + "): " + e.what();
+            break;
+        }
+    }
+
+    pos.fen = pos.board.getFen(true);
+    pos.whiteToMove = (pos.board.sideToMove() == chess::Color::WHITE);
+    pos.fullmove = static_cast<int>(pos.board.fullMoveNumber());
+    pos.ply = (pos.fullmove - 1) * 2 + (pos.whiteToMove ? 0 : 1);
+    pos.totalPieces = pos.board.occ().count();
+    pos.inCheck = pos.board.inCheck();
+
+    auto countP = [&](chess::PieceType pt) -> int {
+        return pos.board.pieces(pt, chess::Color::WHITE).count() +
+               pos.board.pieces(pt, chess::Color::BLACK).count();
+    };
+    int n = countP(chess::PieceType::KNIGHT);
+    int b = countP(chess::PieceType::BISHOP);
+    int r = countP(chess::PieceType::ROOK);
+    int q = countP(chess::PieceType::QUEEN);
+    pos.nonPawnMaterial = 3 * (n + b) + 5 * r + 9 * q;
+    return pos;
+}
+
+FusionDecision fuseCandidates(const PositionFeatures& pos,
+                              const SearchResult& sf,
+                              const SearchResult& lc0,
+                              const FusionConfig& cfg) {
+    FusionDecision dec;
+    dec.pos = pos;
+    const bool sfAvail = sf.ok && validMove(sf.bestmove);
+    const bool lc0Avail = lc0.ok && validMove(lc0.bestmove);
+
+    std::map<std::string, FusedCandidate> items;
+
+    auto setSf = [&](const EngineCandidate& c) {
+        std::string mv = normalizeMoveToken(c.move);
+        if (!validMove(mv)) return;
+        auto& f = items[mv];
+        f.move = mv;
+        f.inSf = true;
+        if (f.sfRank == 0 || c.rank < f.sfRank) {
+            f.sfRank = c.rank;
+            f.sfHasCp = c.hasCp;
+            f.sfCp = c.cp;
+            f.sfHasMate = c.hasMate;
+            f.sfMate = c.mate;
+            f.sfDepth = c.depth;
+            f.sfNodes = c.nodes;
+            f.sfPv = c.pv;
+        }
+    };
+    auto setLc0 = [&](const EngineCandidate& c) {
+        std::string mv = normalizeMoveToken(c.move);
+        if (!validMove(mv)) return;
+        auto& f = items[mv];
+        f.move = mv;
+        f.inLc0 = true;
+        if (f.lc0Rank == 0 || c.rank < f.lc0Rank) {
+            f.lc0Rank = c.rank;
+            f.lc0HasCp = c.hasCp;
+            f.lc0Cp = c.cp;
+            f.lc0HasMate = c.hasMate;
+            f.lc0Mate = c.mate;
+            f.lc0Depth = c.depth;
+            f.lc0Visits = c.nodes;
+            f.lc0HasWdl = c.hasWdl;
+            f.lc0Wdl[0] = c.wdlWin;
+            f.lc0Wdl[1] = c.wdlDraw;
+            f.lc0Wdl[2] = c.wdlLoss;
+            f.lc0Pv = c.pv;
+        }
+    };
+
+    if (sfAvail) {
+        for (const auto& c : sf.candidates) setSf(c);
+        if (items.find(normalizeMoveToken(sf.bestmove)) == items.end()) {
+            EngineCandidate top;
+            top.move = sf.bestmove;
+            top.rank = 1;
+            setSf(top);
+        }
+    }
+    if (lc0Avail) {
+        for (const auto& c : lc0.candidates) setLc0(c);
+        if (items.find(normalizeMoveToken(lc0.bestmove)) == items.end()) {
+            EngineCandidate top;
+            top.move = lc0.bestmove;
+            top.rank = 1;
+            setLc0(top);
+        }
+    }
+
+    if (sfAvail) {
+        items[normalizeMoveToken(sf.bestmove)].sfTop = true;
+    }
+    if (lc0Avail) {
+        items[normalizeMoveToken(lc0.bestmove)].lc0Top = true;
+    }
+
+    // SF top evaluation and margin.
+    double sfBestExp = 0.5;
+    bool sfTopHasMate = false;
+    int sfTopMate = 0;
+    bool sfSecondExists = false;
+    double sfSecondExp = 0.5;
+    if (sfAvail) {
+        auto it = items.find(normalizeMoveToken(sf.bestmove));
+        if (it != items.end()) {
+            sfBestExp = expectedFromSfFields(it->second.sfHasMate, it->second.sfMate,
+                                             it->second.sfHasCp, it->second.sfCp);
+            sfTopHasMate = it->second.sfHasMate;
+            sfTopMate = it->second.sfMate;
+        }
+        // Find second-best SF candidate by rank.
+        int bestSecondRank = 1e9;
+        for (const auto& kv : items) {
+            const auto& f = kv.second;
+            if (!f.inSf || f.sfTop || f.move == normalizeMoveToken(sf.bestmove)) continue;
+            double e = expectedFromSfFields(f.sfHasMate, f.sfMate, f.sfHasCp, f.sfCp);
+            if (f.sfRank < bestSecondRank) {
+                bestSecondRank = f.sfRank;
+                sfSecondExp = e;
+                sfSecondExists = true;
+            }
+        }
+    }
+
+    double lc0BestExp = 0.5;
+    if (lc0Avail) {
+        auto it = items.find(normalizeMoveToken(lc0.bestmove));
+        if (it != items.end()) {
+            lc0BestExp = expectedFromLc0Fields(it->second);
+        }
+    }
+
+    // Tactical / position classification.
+    double sfMarginCp = 0.0;
+    if (sfAvail && sfSecondExists) {
+        sfMarginCp = cpFromExpected(sfBestExp) - cpFromExpected(sfSecondExp);
+    }
+    auto sfTopFlags = sfAvail ? analyzeMoveFlags(pos.board, sf.bestmove) : std::vector<std::string>{};
+    bool sfTopForcing = false;
+    for (const auto& fl : sfTopFlags) {
+        if (fl == "capture" || fl == "check" || fl == "promotion") sfTopForcing = true;
+    }
+
+    bool tactical = false;
+    if (sfTopHasMate && sfTopMate != 0) tactical = true;
+    if (sfAvail && sfSecondExists && sfMarginCp >= cfg.tacticalMarginCp) tactical = true;
+    if (sfTopForcing && sfSecondExists && sfMarginCp >= 40.0) tactical = true;
+
+    if (tactical) {
+        dec.positionClass = "tactical";
+    } else if (pos.fullmove <= 8) {
+        dec.positionClass = "opening";
+    } else if (pos.nonPawnMaterial <= 13) {
+        dec.positionClass = "endgame";
+    } else {
+        dec.positionClass = "middlegame";
+    }
+
+    // Weights by position class.
+    double wSf = 0.5, wLc0 = 0.5;
+    if (dec.positionClass == "tactical") {
+        wSf = cfg.wSfTactical;
+        wLc0 = cfg.wLc0Tactical;
+    } else if (dec.positionClass == "opening") {
+        wSf = cfg.wSfOpening;
+        wLc0 = cfg.wLc0Opening;
+    } else if (dec.positionClass == "endgame") {
+        wSf = cfg.wSfEndgame;
+        wLc0 = cfg.wLc0Endgame;
+    } else {
+        wSf = cfg.wSfMiddlegame;
+        wLc0 = cfg.wLc0Middlegame;
+    }
+    if (!sfAvail && lc0Avail) {
+        wSf = 0.0;
+        wLc0 = 1.0;
+    } else if (sfAvail && !lc0Avail) {
+        wSf = 1.0;
+        wLc0 = 0.0;
+    }
+    dec.weightSf = wSf;
+    dec.weightLc0 = wLc0;
+
+    // Score every merged candidate.
+    const double missingPenalty = 0.08;
+    for (auto& kv : items) {
+        auto& f = kv.second;
+        double sfExp;
+        if (f.inSf) {
+            sfExp = expectedFromSfFields(f.sfHasMate, f.sfMate, f.sfHasCp, f.sfCp);
+        } else {
+            sfExp = clamp01(sfBestExp - missingPenalty);
+        }
+        double lc0Exp;
+        if (f.inLc0) {
+            lc0Exp = expectedFromLc0Fields(f);
+        } else {
+            lc0Exp = clamp01(lc0BestExp - missingPenalty);
+        }
+        f.sfScore = sfExp;
+        f.lc0Score = lc0Exp;
+        f.lc0Q = lc0Exp;
+
+        double score = wSf * sfExp + wLc0 * lc0Exp;
+        if (f.inSf && f.inLc0) score += 0.01;
+
+        if (sfAvail) {
+            double drop = cpFromExpected(sfBestExp) - cpFromExpected(sfExp);
+            if (drop > cfg.tacticalFloorCp) {
+                score -= 0.35;
+                addUniqueFlag(f.tacticalFlags, "sf_floor_penalty");
+            }
+            if (sfTopHasMate && sfTopMate > 0) {
+                if (!(f.sfHasMate && f.sfMate > 0)) {
+                    score -= 0.50;
+                    addUniqueFlag(f.tacticalFlags, "sf_mate_penalty");
+                }
+            } else if (f.sfHasMate && f.sfMate < 0) {
+                score -= 1.0;
+                addUniqueFlag(f.tacticalFlags, "sf_losing_mate");
+            }
+        }
+
+        for (const auto& fl : analyzeMoveFlags(pos.board, f.move)) {
+            addUniqueFlag(f.tacticalFlags, fl);
+        }
+        f.fusedScore = score;
+    }
+
+    // Disagreement detection.
+    const bool bothAvail = sfAvail && lc0Avail;
+    const bool moveMismatch = bothAvail && normalizeMoveToken(sf.bestmove) != normalizeMoveToken(lc0.bestmove);
+    const double evalGap = std::abs(cpFromExpected(sfBestExp) - cpFromExpected(lc0BestExp));
+    const bool evalGapFlag = bothAvail && evalGap > static_cast<double>(cfg.disagreementEvalGapCp);
+    dec.disagreement = moveMismatch || evalGapFlag;
+    if (moveMismatch && evalGapFlag) dec.disagreementReason = "move_mismatch+eval_gap";
+    else if (moveMismatch) dec.disagreementReason = "move_mismatch";
+    else if (evalGapFlag) dec.disagreementReason = "eval_gap";
+
+    // Deterministic sort.
+    dec.merged.reserve(items.size());
+    for (auto& kv : items) dec.merged.push_back(kv.second);
+    std::sort(dec.merged.begin(), dec.merged.end(), [](const FusedCandidate& a, const FusedCandidate& b) {
+        if (std::abs(a.fusedScore - b.fusedScore) > 1e-12) return a.fusedScore > b.fusedScore;
+        int aboth = (a.inSf && a.inLc0) ? 0 : 1;
+        int bboth = (b.inSf && b.inLc0) ? 0 : 1;
+        if (aboth != bboth) return aboth < bboth;
+        int ar = a.inSf ? a.sfRank : 100000;
+        int br = b.inSf ? b.sfRank : 100000;
+        if (ar != br) return ar < br;
+        int al = a.inLc0 ? a.lc0Rank : 100000;
+        int bl = b.inLc0 ? b.lc0Rank : 100000;
+        if (al != bl) return al < bl;
+        return a.move < b.move;
+    });
+
+    if (!dec.merged.empty()) {
+        const auto& top = dec.merged.front();
+        dec.bestmove = top.move;
+        if (top.inSf && top.sfPv.size() >= 2) dec.ponder = top.sfPv[1];
+        else if (top.inLc0 && top.lc0Pv.size() >= 2) dec.ponder = top.lc0Pv[1];
+    } else if (sfAvail) {
+        dec.bestmove = normalizeMoveToken(sf.bestmove);
+    } else if (lc0Avail) {
+        dec.bestmove = normalizeMoveToken(lc0.bestmove);
+    }
+
+    if (bothAvail && dec.bestmove == normalizeMoveToken(sf.bestmove) &&
+        dec.bestmove == normalizeMoveToken(lc0.bestmove)) {
+        dec.engineSource = "fusion-consensus";
+    } else if (bothAvail) {
+        dec.engineSource = "fusion-level2";
+    } else if (sfAvail) {
+        dec.engineSource = "stockfish";
+    } else if (lc0Avail) {
+        dec.engineSource = "lc0";
+    } else {
+        dec.engineSource = "none";
+    }
+
+    dec.ok = validMove(dec.bestmove) && validMove(dec.bestmove) && dec.bestmove != "0000";
+    return dec;
+}
+
+std::string fusionSummary(const FusionDecision& dec) {
+    std::ostringstream oss;
+    oss.setf(std::ios::fixed);
+    oss.precision(2);
+    oss << "mode=level2 class=" << dec.positionClass
+        << " src=" << dec.engineSource
+        << " disagree=" << (dec.disagreement ? 1 : 0)
+        << " reason=" << (dec.disagreementReason.empty() ? "none" : dec.disagreementReason)
+        << " w_sf=" << dec.weightSf
+        << " w_lc0=" << dec.weightLc0
+        << " chosen=" << dec.bestmove
+        << " merged=" << dec.merged.size();
+    return oss.str();
+}
+
+}  // namespace maxxen

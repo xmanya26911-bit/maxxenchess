@@ -13,6 +13,7 @@ TimeBudget computeBudget(const GoParams& p) {
         b.go_args.push_back("infinite");
         b.hard_timeout_ms = 0;
         b.fallback_movetime_ms = 200;
+        b.soft_budget_ms = 0;
         return b;
     }
 
@@ -21,6 +22,7 @@ TimeBudget computeBudget(const GoParams& p) {
         b.go_args = {"movetime", std::to_string(mt)};
         b.hard_timeout_ms = static_cast<int>(mt + std::max<int64_t>(300, mt / 2) + overhead * 2);
         b.fallback_movetime_ms = static_cast<int>(std::clamp<int64_t>(mt, 100, 1200));
+        b.soft_budget_ms = static_cast<int>(mt);
         return b;
     }
 
@@ -35,6 +37,7 @@ TimeBudget computeBudget(const GoParams& p) {
         }
         b.hard_timeout_ms = 180000;
         b.fallback_movetime_ms = 500;
+        b.soft_budget_ms = 0;
         return b;
     }
 
@@ -65,12 +68,13 @@ TimeBudget computeBudget(const GoParams& p) {
 
         b.hard_timeout_ms = static_cast<int>(hard);
         b.fallback_movetime_ms = static_cast<int>(std::clamp<int64_t>(soft, 80, 1200));
+        b.soft_budget_ms = static_cast<int>(std::clamp<int64_t>(soft, 10, 30000));
         return b;
     }
 
-    // Plain "go" with no parameters: search indefinitely until stop.
     b.hard_timeout_ms = 0;
     b.fallback_movetime_ms = 200;
+    b.soft_budget_ms = 0;
     return b;
 }
 

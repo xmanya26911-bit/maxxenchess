@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <set>
 #include <sstream>
 
 namespace maxxen {
@@ -27,6 +28,42 @@ std::string trimCopy(const std::string& s) {
 
 bool validMoveToken(const std::string& m) {
     return !m.empty() && m != "0000" && m != "(none)";
+}
+
+bool parseInt(const std::string& s, int& out) {
+    try {
+        size_t pos = 0;
+        int v = std::stoi(s, &pos);
+        if (pos != s.size()) return false;
+        out = v;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool parseInt64(const std::string& s, int64_t& out) {
+    try {
+        size_t pos = 0;
+        long long v = std::stoll(s, &pos);
+        if (pos != s.size()) return false;
+        out = static_cast<int64_t>(v);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool parseDouble(const std::string& s, double& out) {
+    try {
+        size_t pos = 0;
+        double v = std::stod(s, &pos);
+        if (pos != s.size()) return false;
+        out = v;
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 }  // namespace
@@ -224,7 +261,6 @@ bool UciEngine::handshakeAndConfigure(std::string& err) {
         } else if (line.rfind("id name ", 0) == 0) {
             idName_ = trimCopy(line.substr(8));
         } else if (line.rfind("option name ", 0) == 0) {
-            // option name <name> type <type> [default <default>]
             std::string rest = line.substr(12);
             size_t typePos = rest.find(" type ");
             if (typePos == std::string::npos) continue;
@@ -242,17 +278,27 @@ bool UciEngine::handshakeAndConfigure(std::string& err) {
         }
     }
 
-    // Apply engine-specific UCI options that are supported by this engine.
     if (name_ == "stockfish") {
         if (cfg_.threads > 0) setOptionIfSupported("Threads", std::to_string(cfg_.threads));
         if (cfg_.hash_mb > 0) setOptionIfSupported("Hash", std::to_string(cfg_.hash_mb));
         if (cfg_.multipv > 0) setOptionIfSupported("MultiPV", std::to_string(cfg_.multipv));
         if (cfg_.move_overhead_ms >= 0) setOptionIfSupported("Move Overhead", std::to_string(cfg_.move_overhead_ms));
         if (!cfg_.eval_file.empty()) setOptionIfSupported("EvalFile", cfg_.eval_file);
+        if (!cfg_.syzygy_dir.empty()) {
+            std::error_code ec;
+            if (std::filesystem::exists(cfg_.syzygy_dir, ec)) {
+                setOptionIfSupported("SyzygyPath", cfg_.syzygy_dir);
+                if (cfg_.syzygy_pieces > 0) {
+                    setOptionIfSupported("SyzygyProbeLimit", std::to_string(cfg_.syzygy_pieces));
+                }
+            }
+        }
     } else if (name_ == "lc0") {
         if (cfg_.threads > 0) setOptionIfSupported("Threads", std::to_string(cfg_.threads));
         if (cfg_.multipv > 0) setOptionIfSupported("MultiPV", std::to_string(cfg_.multipv));
         if (cfg_.minibatch_size > 0) setOptionIfSupported("MiniBatchSize", std::to_string(cfg_.minibatch_size));
+        setOptionIfSupported("UCI_ShowWDL", "true");
+        setOptionIfSupported("ScoreType", "centipawn");
     }
 
     return isready(cfg_.ready_timeout_ms, err);
@@ -277,6 +323,32 @@ SearchResult UciEngine::waitBestmove(int timeoutMs, const std::atomic<bool>& sto
     auto maxTime = Clock::time_point::max();
     auto deadline = (timeoutMs > 0) ? (start + std::chrono::milliseconds(timeoutMs)) : maxTime;
     bool stopIssued = false;
+    std::map<int, EngineCandidate> candMap;
+
+    auto finish = [&](bool ok, const std::string& err) -> SearchResult {
+        res.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+        res.ok = ok;
+        res.error = err;
+        res.candidates.clear();
+        if (ok && validMoveToken(res.bestmove)) {
+            // Ensure rank 1 matches bestmove and build deduplicated rank-sorted vector.
+            auto it1 = candMap.find(1);
+            if (it1 == candMap.end() || it1->second.move != res.bestmove) {
+                EngineCandidate top = (it1 != candMap.end()) ? it1->second : EngineCandidate{};
+                top.move = res.bestmove;
+                top.rank = 1;
+                candMap[1] = top;
+            }
+            std::set<std::string> seen;
+            for (const auto& kv : candMap) {
+                if (!validMoveToken(kv.second.move)) continue;
+                if (seen.count(kv.second.move)) continue;
+                seen.insert(kv.second.move);
+                res.candidates.push_back(kv.second);
+            }
+        }
+        return res;
+    };
 
     while (true) {
         auto now = Clock::now();
@@ -295,21 +367,80 @@ SearchResult UciEngine::waitBestmove(int timeoutMs, const std::atomic<bool>& sto
                 deadline = now + std::chrono::milliseconds(1500);
                 continue;
             }
-            res.error = "timeout waiting for bestmove";
-            return res;
+            return finish(false, "timeout waiting for bestmove");
         }
 
         std::string line;
         LineResult lr = proc->waitLine(line, 20);
         if (lr == LineResult::Eof) {
-            res.error = "engine exited while searching";
-            return res;
+            return finish(false, "engine exited while searching");
         }
         if (lr == LineResult::Timeout) continue;
 
         if (line.rfind("info", 0) == 0) {
-            if (line.find(" score ") != std::string::npos || line.find(" pv ") != std::string::npos) {
-                lastInfo_ = line;
+            bool hasScoreOrPv = (line.find(" score ") != std::string::npos || line.find(" pv ") != std::string::npos);
+            if (hasScoreOrPv) lastInfo_ = line;
+
+            auto toks = splitSpaces(line);
+            int mpv = 1;
+            EngineCandidate c;
+            bool hasPv = false;
+            bool hasScore = false;
+            for (size_t i = 1; i < toks.size(); ++i) {
+                const std::string& t = toks[i];
+                if (t == "multipv" && i + 1 < toks.size()) {
+                    parseInt(toks[++i], mpv);
+                } else if (t == "depth" && i + 1 < toks.size()) {
+                    parseInt(toks[++i], c.depth);
+                } else if (t == "seldepth" && i + 1 < toks.size()) {
+                    parseInt(toks[++i], c.seldepth);
+                } else if (t == "nodes" && i + 1 < toks.size()) {
+                    parseInt64(toks[++i], c.nodes);
+                } else if (t == "score" && i + 2 < toks.size()) {
+                    if (toks[i + 1] == "cp" && parseInt(toks[i + 2], c.cp)) {
+                        c.hasCp = true;
+                        c.hasMate = false;
+                        hasScore = true;
+                        i += 2;
+                    } else if (toks[i + 1] == "mate" && parseInt(toks[i + 2], c.mate)) {
+                        c.hasMate = true;
+                        c.hasCp = false;
+                        hasScore = true;
+                        i += 2;
+                    }
+                } else if (t == "wdl" && i + 3 < toks.size()) {
+                    double w = 0, d = 0, l = 0;
+                    if (parseDouble(toks[i + 1], w) && parseDouble(toks[i + 2], d) && parseDouble(toks[i + 3], l)) {
+                        double sum = w + d + l;
+                        if (sum > 1.5) {
+                            w /= 1000.0;
+                            d /= 1000.0;
+                            l /= 1000.0;
+                        }
+                        c.hasWdl = true;
+                        c.wdlWin = w;
+                        c.wdlDraw = d;
+                        c.wdlLoss = l;
+                        i += 3;
+                    }
+                } else if (t == "pv" && i + 1 < toks.size()) {
+                    for (size_t j = i + 1; j < toks.size(); ++j) c.pv.push_back(toks[j]);
+                    if (!c.pv.empty()) {
+                        c.move = c.pv[0];
+                        hasPv = true;
+                    }
+                    break;
+                }
+            }
+            if (hasPv && validMoveToken(c.move)) {
+                c.rank = mpv;
+                auto it = candMap.find(mpv);
+                bool takeover = (it == candMap.end());
+                if (!takeover) {
+                    if (c.depth > it->second.depth) takeover = true;
+                    else if (c.depth == it->second.depth && (hasScore || c.nodes >= it->second.nodes)) takeover = true;
+                }
+                if (takeover) candMap[mpv] = c;
             }
             continue;
         }
@@ -322,11 +453,9 @@ SearchResult UciEngine::waitBestmove(int timeoutMs, const std::atomic<bool>& sto
                 }
             }
             res.infoLine = lastInfo_;
-            res.ok = validMoveToken(res.bestmove);
-            if (!res.ok) res.error = "invalid bestmove token: " + res.bestmove;
-            return res;
+            bool ok = validMoveToken(res.bestmove);
+            return finish(ok, ok ? "" : ("invalid bestmove token: " + res.bestmove));
         }
-        // Ignore other stdout lines while searching.
     }
 }
 

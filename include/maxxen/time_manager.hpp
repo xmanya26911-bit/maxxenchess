@@ -25,6 +25,7 @@ struct TimeBudget {
     std::vector<std::string> go_args;
     int hard_timeout_ms = 60000;     // <= 0 means wait until stop/infinite
     int fallback_movetime_ms = 500;  // budget for secondary engine if primary fails
+    int soft_budget_ms = 0;          // hybrid shared movetime budget (0 = use go_args/movetime)
 };
 
 TimeBudget computeBudget(const GoParams& p);

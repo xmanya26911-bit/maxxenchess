@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <process.h>
 
 #include <algorithm>
 #include <atomic>
@@ -101,7 +102,8 @@ public:
         std::string err;
         cfg_ = loadConfig(configPath_, home_, found, err);
         if (!found) logErr(err);
-        sup_ = std::make_unique<EngineSupervisor>(cfg_);
+        pid_ = static_cast<int>(_getpid());
+        sup_ = std::make_unique<EngineSupervisor>(cfg_, pid_);
     }
 
     ~UciSession() {
@@ -147,6 +149,8 @@ private:
         printLine("id author MAXXEN");
         printLine("option name PrimaryEngine type combo default " + cfg_.primary +
                   " var stockfish var lc0");
+        printLine("option name FusionMode type combo default " + cfg_.fusion.mode +
+                  " var hybrid var single var stockfish_only var lc0_only");
         printLine("option name Move Overhead type spin default " + std::to_string(cfg_.move_overhead_ms) +
                   " min 0 max 5000");
         printLine("option name ConfigFile type string default " + configPath_);
@@ -166,7 +170,7 @@ private:
                 if (!found) logErr(err);
                 cfg_ = std::move(loaded);
             }
-            sup_ = std::make_unique<EngineSupervisor>(cfg_);
+            sup_ = std::make_unique<EngineSupervisor>(cfg_, pid_);
         }
         if (sup_ && !sup_->isInitialized()) {
             std::string err;
@@ -196,6 +200,8 @@ private:
             if (searchThread_.joinable()) searchThread_.join();
             searching_.store(false);
         }
+        ++gameCounter_;
+        moveCounter_ = 0;
         ensureEngines();
         if (sup_) {
             std::string err;
@@ -226,6 +232,23 @@ private:
                 if (!sup_->setPrimary(target, err)) {
                     logErr("setoption PrimaryEngine warning: " + err);
                 }
+            } else {
+                needRestart_.store(true);
+            }
+        } else if (name == "FusionMode") {
+            if (searching_.load()) return;
+            if (value == "hybrid" || value == "single" || value == "stockfish_only" || value == "lc0_only") {
+                cfg_.fusion.mode = value;
+                if (sup_ && sup_->isInitialized()) {
+                    std::string err;
+                    if (!sup_->setFusionMode(value, err)) {
+                        logErr("setoption FusionMode warning: " + err);
+                    }
+                } else {
+                    needRestart_.store(true);
+                }
+            } else {
+                logErr("invalid FusionMode: " + value);
             }
         } else if (name == "Move Overhead") {
             try {
@@ -346,13 +369,18 @@ private:
 
         stopRequested_.store(false);
         searching_.store(true);
+        ++moveCounter_;
+        const int moveIndex = moveCounter_;
+        const std::string gameId = cfg_.fusion.gameIdPrefix + "_p" + std::to_string(pid_) + "_g" +
+                                   std::to_string(gameCounter_);
 
         std::string primaryName = sup_ ? sup_->primaryName() : "none";
-        searchThread_ = std::thread([this, params, posCmd, primaryName]() {
+        std::string modeName = sup_ ? sup_->fusionMode() : cfg_.fusion.mode;
+        searchThread_ = std::thread([this, params, posCmd, primaryName, modeName, gameId, moveIndex]() {
             auto t0 = std::chrono::steady_clock::now();
             SearchResult res;
             if (sup_) {
-                res = sup_->search(params, posCmd, stopRequested_);
+                res = sup_->search(params, posCmd, gameId, moveIndex, stopRequested_);
             } else {
                 res.ok = false;
                 res.bestmove = "0000";
@@ -366,8 +394,10 @@ private:
             std::string engineName = res.engineName.empty() ? "none" : res.engineName;
             std::string info = "info string maxxen engine=" + engineName +
                                " primary=" + primaryName +
+                               " mode=" + modeName +
                                " fallback=" + (res.usedFallback ? "1" : "0") +
                                " time_ms=" + std::to_string(elapsed);
+            if (!res.telemetry.empty()) info += " " + res.telemetry;
             printLine(info);
 
             if (res.ok && !res.bestmove.empty() && res.bestmove != "0000") {
@@ -407,6 +437,9 @@ private:
     std::mutex positionMutex_;
     std::string positionCmd_ = "position startpos";
     bool sideWhite_ = true;
+    int pid_ = 0;
+    int gameCounter_ = 1;
+    int moveCounter_ = 0;
 };
 
 }  // namespace

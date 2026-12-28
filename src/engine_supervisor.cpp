@@ -1,12 +1,15 @@
 #include "maxxen/engine_supervisor.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
+#include <thread>
 
 namespace maxxen {
 
-EngineSupervisor::EngineSupervisor(Config cfg)
+EngineSupervisor::EngineSupervisor(Config cfg, int processPid)
     : cfg_(std::move(cfg)),
+      pid_(processPid),
       primary_(cfg_.primary == "lc0" ? "lc0" : "stockfish"),
       sf_(std::make_unique<UciEngine>("stockfish")),
       lc0_(std::make_unique<UciEngine>("lc0")) {}
@@ -45,6 +48,9 @@ bool EngineSupervisor::initialize(std::string& err) {
     if (cfg_.stockfish.enabled) sfOk = startEngine(*sf_, cfg_.stockfish, sfErr);
     if (cfg_.lc0.enabled) lcOk = startEngine(*lc0_, cfg_.lc0, lcErr);
     initialized_ = true;
+
+    engineLockHash_ = DisagreementLogger::sha256FileHex(cfg_.baseline_lock_path);
+
     if (!sfOk && !lcOk) {
         err = "no engines available: sf=" + sfErr + "; lc0=" + lcErr;
         return false;
@@ -55,6 +61,18 @@ bool EngineSupervisor::initialize(std::string& err) {
     } else if (primary_ == "lc0" && !lcOk && sfOk) {
         logErr("primary lc0 failed; falling back to stockfish");
         primary_ = "stockfish";
+    }
+    return true;
+}
+
+bool EngineSupervisor::ensureLoggerOpen() {
+    if (logger_.isOpen()) return true;
+    std::filesystem::path dir = std::filesystem::path(cfg_.fusion.stageDir) / "disagreements";
+    std::filesystem::path file = dir / ("hybrid_" + std::to_string(pid_) + ".jsonl");
+    std::string lerr;
+    if (!logger_.open(file.string(), engineLockHash_, lerr)) {
+        logErr("logger open failed: " + lerr);
+        return false;
     }
     return true;
 }
@@ -106,7 +124,6 @@ bool EngineSupervisor::ucinewgame(std::string& err) {
     if (!initialized_) {
         return initialize(err);
     }
-    // Repair dead engines before forwarding ucinewgame.
     std::string e;
     if (cfg_.stockfish.enabled) ensureHealthy(*sf_, cfg_.stockfish, e);
     if (cfg_.lc0.enabled) ensureHealthy(*lc0_, cfg_.lc0, e);
@@ -131,11 +148,18 @@ bool EngineSupervisor::setPrimary(const std::string& name, std::string& err) {
     std::lock_guard<std::mutex> lk(stateMutex_);
     primary_ = name;
     if (initialized_) {
-        if (name == "lc0") {
-            return ensureHealthy(*lc0_, cfg_.lc0, err);
-        }
+        if (name == "lc0") return ensureHealthy(*lc0_, cfg_.lc0, err);
         return ensureHealthy(*sf_, cfg_.stockfish, err);
     }
+    return true;
+}
+
+bool EngineSupervisor::setFusionMode(const std::string& mode, std::string& err) {
+    if (mode != "hybrid" && mode != "single" && mode != "stockfish_only" && mode != "lc0_only") {
+        err = "invalid FusionMode value: " + mode;
+        return false;
+    }
+    cfg_.fusion.mode = mode;
     return true;
 }
 
@@ -175,10 +199,11 @@ SearchResult EngineSupervisor::tryFallback(UciEngine* eng,
     return fail;
 }
 
-SearchResult EngineSupervisor::search(const GoParams& params,
-                                      const std::string& positionCmd,
-                                      const std::atomic<bool>& stopRequested) {
-    UciEngine* prim = (primary_ == "lc0") ? lc0_.get() : sf_.get();
+SearchResult EngineSupervisor::searchSinglePrimary(const std::string& targetPrimary,
+                                                   const GoParams& params,
+                                                   const std::string& positionCmd,
+                                                   const std::atomic<bool>& stopRequested) {
+    UciEngine* prim = (targetPrimary == "lc0") ? lc0_.get() : sf_.get();
     const EngineConfig& pcfg = (prim == sf_.get()) ? cfg_.stockfish : cfg_.lc0;
     UciEngine* sec = (prim == sf_.get()) ? lc0_.get() : sf_.get();
     const EngineConfig& scfg = (sec == sf_.get()) ? cfg_.stockfish : cfg_.lc0;
@@ -193,7 +218,6 @@ SearchResult EngineSupervisor::search(const GoParams& params,
             err = "sendPosition failed";
         }
     }
-    // Keep secondary synchronized for immediate fallback if it is healthy.
     if (sec && scfg.enabled && sec->isHealthy()) {
         sec->sendPosition(positionCmd);
     }
@@ -206,18 +230,16 @@ SearchResult EngineSupervisor::search(const GoParams& params,
             if (res.ok && validMove(res.bestmove)) {
                 res.engineName = prim->name();
                 res.usedFallback = false;
+                res.telemetry = "mode=single engine=" + prim->name();
                 return res;
             }
             logErr("primary " + prim->name() + " search failed: " + res.error);
         } else {
             logErr("primary " + prim->name() + " failed to start go");
         }
-        // Clean up dead/hung primary; it will be restarted lazily on next move/isready.
         if (!prim->isHealthy()) {
             prim->shutdown();
-        } else if (stopRequested.load()) {
-            // If we bailed out due to stop, avoid killing a responsive engine unnecessarily.
-        } else {
+        } else if (!stopRequested.load()) {
             prim->shutdown();
         }
     } else {
@@ -227,11 +249,11 @@ SearchResult EngineSupervisor::search(const GoParams& params,
     int fbMs = budget.fallback_movetime_ms;
     if (stopRequested.load()) fbMs = 50;
 
-    // Fallback order: healthy secondary first, then restarted primary.
     if (sec && sec != prim) {
         auto r = tryFallback(sec, scfg, positionCmd, fbMs, stopRequested);
         if (r.ok) {
             logErr("used fallback engine " + r.engineName + " (" + std::to_string(fbMs) + "ms)");
+            r.telemetry = "mode=single-fallback engine=" + r.engineName;
             return r;
         }
         logErr("secondary fallback failed: " + r.error);
@@ -239,6 +261,7 @@ SearchResult EngineSupervisor::search(const GoParams& params,
     auto r2 = tryFallback(prim, pcfg, positionCmd, fbMs, stopRequested);
     if (r2.ok) {
         logErr("used restarted primary fallback " + r2.engineName);
+        r2.telemetry = "mode=single-fallback engine=" + r2.engineName;
         return r2;
     }
     logErr("all engines failed: " + r2.error);
@@ -251,6 +274,173 @@ SearchResult EngineSupervisor::search(const GoParams& params,
     return fail;
 }
 
+SearchResult EngineSupervisor::searchHybrid(const GoParams& params,
+                                            const std::string& positionCmd,
+                                            const std::string& gameId,
+                                            int moveIndex,
+                                            const std::atomic<bool>& stopRequested) {
+    std::string perr;
+    PositionFeatures pos = extractPositionFeatures(positionCmd, perr);
+    if (!perr.empty()) {
+        logErr("position feature parse warning (using best effort): " + perr);
+    }
+
+    // Make sure both enabled engines are alive before starting parallel workers.
+    std::string e1, e2;
+    bool sfReady = cfg_.stockfish.enabled && ensureHealthy(*sf_, cfg_.stockfish, e1);
+    bool lcReady = cfg_.lc0.enabled && ensureHealthy(*lc0_, cfg_.lc0, e2);
+
+    TimeBudget tb = computeBudget(params);
+    std::vector<std::string> goArgs;
+    int sfWaitMs = 0, lc0WaitMs = 0;
+    bool clockMode = (params.wtime >= 0 && params.btime >= 0 && params.movetime < 0 &&
+                      params.depth < 0 && params.nodes < 0 && !params.infinite && !params.ponder);
+
+    if (params.infinite || params.ponder) {
+        goArgs = {"infinite"};
+        sfWaitMs = 0;
+        lc0WaitMs = 0;
+    } else if (params.movetime >= 0) {
+        int64_t mt = std::max<int64_t>(1, params.movetime);
+        goArgs = {"movetime", std::to_string(mt)};
+        sfWaitMs = static_cast<int>(std::min<int64_t>(mt + std::max(500, cfg_.stockfish.search_grace_ms + 250), 3600000));
+        lc0WaitMs = static_cast<int>(std::min<int64_t>(mt + std::max(1000, cfg_.lc0.search_grace_ms), 3600000));
+    } else if (params.depth >= 0 || params.nodes >= 0) {
+        goArgs = tb.go_args;
+        int base = tb.hard_timeout_ms > 0 ? tb.hard_timeout_ms : 180000;
+        sfWaitMs = base + std::max(0, cfg_.stockfish.search_grace_ms);
+        lc0WaitMs = base + std::max(0, cfg_.lc0.search_grace_ms);
+    } else if (clockMode) {
+        int softMs = tb.soft_budget_ms > 0 ? tb.soft_budget_ms : 300;
+        goArgs = {"movetime", std::to_string(softMs)};
+        sfWaitMs = softMs + std::min(cfg_.stockfish.search_grace_ms, 1000) + 250;
+        lc0WaitMs = softMs + std::min(cfg_.lc0.search_grace_ms, 800) + 250;
+    } else {
+        goArgs = {"infinite"};
+        sfWaitMs = 0;
+        lc0WaitMs = 0;
+    }
+
+    auto runEngine = [&](UciEngine* eng, int waitMs) -> SearchResult {
+        SearchResult r;
+        r.engineName = eng ? eng->name() : "none";
+        if (!eng || !eng->isHealthy()) {
+            r.ok = false;
+            r.error = "engine not healthy";
+            return r;
+        }
+        if (!eng->sendPosition(positionCmd)) {
+            r.ok = false;
+            r.error = "sendPosition failed";
+            return r;
+        }
+        if (!eng->startGo(goArgs)) {
+            r.ok = false;
+            r.error = "startGo failed";
+            return r;
+        }
+        return eng->waitBestmove(waitMs, stopRequested);
+    };
+
+    SearchResult sfRes, lcRes;
+    sfRes.engineName = "stockfish";
+    lcRes.engineName = "lc0";
+    sfRes.ok = false;
+    lcRes.ok = false;
+
+    std::thread sfThread;
+    std::thread lcThread;
+    if (sfReady) {
+        sfThread = std::thread([&]() { sfRes = runEngine(sf_.get(), sfWaitMs); });
+    } else {
+        sfRes.error = e1.empty() ? "stockfish unavailable" : e1;
+    }
+    if (lcReady) {
+        lcThread = std::thread([&]() { lcRes = runEngine(lc0_.get(), lc0WaitMs); });
+    } else {
+        lcRes.error = e2.empty() ? "lc0 unavailable" : e2;
+    }
+    if (sfThread.joinable()) sfThread.join();
+    if (lcThread.joinable()) lcThread.join();
+
+    // Clean up engines that hung/crashed during the parallel window.
+    if (!sfRes.ok && sf_->isHealthy() && !stopRequested.load()) {
+        // Leave healthy engine running; if it timed out in waitBestmove it may still be responsive.
+    }
+    if (sfRes.error.find("exited") != std::string::npos || sfRes.error.find("timeout") != std::string::npos) {
+        sf_->shutdown();
+    }
+    if (lcRes.error.find("exited") != std::string::npos || lcRes.error.find("timeout") != std::string::npos) {
+        lc0_->shutdown();
+    }
+
+    FusionDecision dec = fuseCandidates(pos, sfRes, lcRes, cfg_.fusion);
+
+    const bool shouldLog = cfg_.fusion.logAll || (cfg_.fusion.logDisagreements && dec.disagreement);
+    if (shouldLog && dec.ok) {
+        if (ensureLoggerOpen()) {
+            int budgetMs = 0;
+            if (params.movetime >= 0) budgetMs = static_cast<int>(params.movetime);
+            else if (clockMode) budgetMs = tb.soft_budget_ms;
+            else if (tb.hard_timeout_ms > 0) budgetMs = tb.hard_timeout_ms;
+            if (!logger_.logDecision(dec, gameId, moveIndex, budgetMs)) {
+                logErr("failed to write disagreement log record");
+            }
+        }
+    }
+
+    if (dec.ok) {
+        SearchResult out;
+        out.ok = true;
+        out.bestmove = dec.bestmove;
+        out.ponder = dec.ponder;
+        out.engineName = dec.engineSource;
+        out.usedFallback = (!sfRes.ok && !lcRes.ok);
+        out.elapsedMs = std::max(sfRes.elapsedMs, lcRes.elapsedMs);
+        out.telemetry = fusionSummary(dec);
+        out.positionClass = dec.positionClass;
+        out.disagreement = dec.disagreement;
+        return out;
+    }
+
+    // Both engines failed: use M1 fallback chain.
+    int fbMs = std::max(50, tb.fallback_movetime_ms);
+    if (stopRequested.load()) fbMs = 50;
+    auto r1 = tryFallback(sf_.get(), cfg_.stockfish, positionCmd, fbMs, stopRequested);
+    if (r1.ok) {
+        r1.telemetry = "mode=level2-fallback engine=" + r1.engineName;
+        return r1;
+    }
+    auto r2 = tryFallback(lc0_.get(), cfg_.lc0, positionCmd, fbMs, stopRequested);
+    if (r2.ok) {
+        r2.telemetry = "mode=level2-fallback engine=" + r2.engineName;
+        return r2;
+    }
+    SearchResult fail;
+    fail.ok = false;
+    fail.bestmove = "0000";
+    fail.engineName = "fusion-failed";
+    fail.error = "all engines failed";
+    return fail;
+}
+
+SearchResult EngineSupervisor::search(const GoParams& params,
+                                      const std::string& positionCmd,
+                                      const std::string& gameId,
+                                      int moveIndex,
+                                      const std::atomic<bool>& stopRequested) {
+    if (cfg_.fusion.mode == "hybrid") {
+        return searchHybrid(params, positionCmd, gameId, moveIndex, stopRequested);
+    }
+    if (cfg_.fusion.mode == "lc0_only") {
+        return searchSinglePrimary("lc0", params, positionCmd, stopRequested);
+    }
+    if (cfg_.fusion.mode == "single") {
+        return searchSinglePrimary(primary_, params, positionCmd, stopRequested);
+    }
+    return searchSinglePrimary("stockfish", params, positionCmd, stopRequested);
+}
+
 void EngineSupervisor::sendStop() {
     if (sf_) sf_->sendStop();
     if (lc0_) lc0_->sendStop();
@@ -258,6 +448,7 @@ void EngineSupervisor::sendStop() {
 
 void EngineSupervisor::shutdown() {
     std::lock_guard<std::mutex> lk(stateMutex_);
+    logger_.close();
     if (sf_) sf_->shutdown();
     if (lc0_) lc0_->shutdown();
     initialized_ = false;

@@ -139,9 +139,12 @@ def test_1_handshake(eng: EngineProc) -> None:
     ok, lines = eng.read_until(lambda l: l == "uciok", timeout=10)
     assert ok and any("id name MAXXEN 1.0.0" in l for l in lines), f"uci handshake failed: {lines[-5:]}"
     assert any("option name PrimaryEngine" in l for l in lines), "missing PrimaryEngine option"
+    assert any("option name FusionMode" in l for l in lines), "missing FusionMode option"
     assert any("option name StockfishPath" in l for l in lines), "missing StockfishPath option"
     assert any("option name Lc0Path" in l for l in lines), "missing Lc0Path option"
 
+    # M1 regression checks explicitly exercise Level 1 single-engine mode.
+    eng.send("setoption name FusionMode value single")
     t0 = time.time()
     eng.send("isready")
     ok, lines = eng.read_until(lambda l: l == "readyok", timeout=90)
@@ -251,6 +254,7 @@ def test_6_config_engine_swap() -> None:
         assert ok, f"alt config uciok failed: {lines[-5:]}"
         assert any('option name PrimaryEngine type combo default lc0' in l for l in lines), "default primary not lc0"
         assert any("stockfish-alt.exe" in l for l in lines), "StockfishPath did not reflect alt exe"
+        alt.send("setoption name FusionMode value single")
         alt.send("isready")
         ok, lines = alt.read_until(lambda l: l == "readyok", timeout=120)
         assert ok, f"alt config isready failed: {lines[-5:]} stderr={alt.stderr_lines[-5:]}"

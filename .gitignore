@@ -22,6 +22,7 @@
 !/bench/cutechess/.gitkeep
 /bench/books/*
 !/bench/books/.gitkeep
+/bench/syzygy/
 
 # Staging area before pushing checksummed shards to H:
 /stage/*

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "maxxen/config.hpp"
+#include "maxxen/engine_types.hpp"
 #include "maxxen/process.hpp"
 
 #include <atomic>
@@ -16,16 +17,6 @@ struct UciOption {
     std::string name;
     std::string type;
     std::string defaultVal;
-};
-
-struct SearchResult {
-    bool ok = false;
-    std::string bestmove;
-    std::string ponder;
-    std::string infoLine;
-    std::string engineName;
-    std::string error;
-    bool usedFallback = false;
 };
 
 class UciEngine {

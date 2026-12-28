@@ -4,6 +4,7 @@
 [identity]
 name = "MAXXEN 1.0.0"
 version = "1.0.0"
+baseline_lock = "config/baselines.lock"
 
 [engine]
 primary = "stockfish"
@@ -32,3 +33,26 @@ multipv = 3
 minibatch_size = 1
 ready_timeout_ms = 120000
 search_grace_ms = 8000
+
+[fusion]
+mode = "hybrid"
+disagreement_eval_gap_cp = 80
+consensus_early_stop = false
+tactical_margin_cp = 90
+tactical_floor_cp = 300
+w_sf_opening = 0.50
+w_lc0_opening = 0.50
+w_sf_middlegame = 0.40
+w_lc0_middlegame = 0.60
+w_sf_tactical = 0.80
+w_lc0_tactical = 0.20
+w_sf_endgame = 0.70
+w_lc0_endgame = 0.30
+syzygy_dir = "bench/syzygy"
+syzygy_pieces = 5
+
+[data]
+stage_dir = "stage"
+log_disagreements = true
+log_all = false
+game_id_prefix = "maxxen"

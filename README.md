@@ -38,6 +38,7 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 - [MAXXEN 1.0.0 Master Engineering Plan](docs/MAXXEN_1.0.0_PLAN.md)
 - [M0 Environment & Baselines Report](docs/M0_REPORT.md)
 - [M1 Level 1 Orchestrator Report](docs/M1_REPORT.md)
+- [M2 Level 2 Fusion Layer Report](docs/M2_REPORT.md)
 - [Baseline Lockfile](config/baselines.lock)
 - [GitHub Repository](https://github.com/xmanya26911-bit/maxxenchess)
 
@@ -45,4 +46,5 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 
 ```powershell
 python D:\MAXXENCHESS\tests\test_m1_uci.py
+python D:\MAXXENCHESS\tests\test_m2_fusion.py
 ```

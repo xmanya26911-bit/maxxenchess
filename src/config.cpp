@@ -12,7 +12,7 @@ namespace maxxen {
 
 namespace {
 
-using TomlValue = std::variant<std::string, long long, bool, std::vector<std::string>>;
+using TomlValue = std::variant<std::string, long long, double, bool, std::vector<std::string>>;
 
 std::string trim(const std::string& s) {
     size_t a = 0;
@@ -117,8 +117,9 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     Config cfg;
     cfg.home = home;
     cfg.config_path = configPath;
+    cfg.baseline_lock_path = (std::filesystem::path(home) / "config" / "baselines.lock").string();
 
-    // Built-in defaults aligned with locked baselines on D:\MAXXENCHESS
+    // Built-in defaults aligned with locked baselines
     cfg.primary = "stockfish";
     cfg.move_overhead_ms = 30;
     cfg.log_level = "error";
@@ -144,6 +145,30 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.lc0.ready_timeout_ms = 120000;
     cfg.lc0.search_grace_ms = 8000;
 
+    cfg.syzygy_dir = resolvePath(home, "bench/syzygy");
+    cfg.syzygy_pieces = 5;
+    cfg.stockfish.syzygy_dir = cfg.syzygy_dir;
+    cfg.stockfish.syzygy_pieces = cfg.syzygy_pieces;
+
+    // Fusion + data defaults
+    cfg.fusion.mode = "hybrid";
+    cfg.fusion.disagreementEvalGapCp = 80;
+    cfg.fusion.consensusEarlyStop = false;
+    cfg.fusion.tacticalMarginCp = 90;
+    cfg.fusion.tacticalFloorCp = 300;
+    cfg.fusion.wSfOpening = 0.50;
+    cfg.fusion.wLc0Opening = 0.50;
+    cfg.fusion.wSfMiddlegame = 0.40;
+    cfg.fusion.wLc0Middlegame = 0.60;
+    cfg.fusion.wSfTactical = 0.80;
+    cfg.fusion.wLc0Tactical = 0.20;
+    cfg.fusion.wSfEndgame = 0.70;
+    cfg.fusion.wLc0Endgame = 0.30;
+    cfg.fusion.stageDir = resolvePath(home, "stage");
+    cfg.fusion.logDisagreements = true;
+    cfg.fusion.logAll = false;
+    cfg.fusion.gameIdPrefix = "maxxen";
+
     std::ifstream in(configPath);
     if (!in.is_open()) {
         found = false;
@@ -153,10 +178,11 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     found = true;
 
     std::map<std::string, TomlValue> kv;
-    // Seed with defaults so partial config files keep sensible defaults.
+    kv["identity.baseline_lock"] = std::string("config/baselines.lock");
     kv["engine.primary"] = cfg.primary;
     kv["engine.move_overhead_ms"] = static_cast<long long>(cfg.move_overhead_ms);
     kv["engine.log_level"] = cfg.log_level;
+
     kv["engines.stockfish.enabled"] = cfg.stockfish.enabled;
     kv["engines.stockfish.path"] = std::filesystem::path(cfg.stockfish.path).generic_string();
     kv["engines.stockfish.args"] = std::vector<std::string>{};
@@ -167,6 +193,7 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["engines.stockfish.ready_timeout_ms"] = static_cast<long long>(cfg.stockfish.ready_timeout_ms);
     kv["engines.stockfish.search_grace_ms"] = static_cast<long long>(cfg.stockfish.search_grace_ms);
     kv["engines.stockfish.eval_file"] = std::string("");
+
     kv["engines.lc0.enabled"] = cfg.lc0.enabled;
     kv["engines.lc0.path"] = std::filesystem::path(cfg.lc0.path).generic_string();
     kv["engines.lc0.args"] = cfg.lc0.args;
@@ -176,6 +203,27 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["engines.lc0.minibatch_size"] = static_cast<long long>(cfg.lc0.minibatch_size);
     kv["engines.lc0.ready_timeout_ms"] = static_cast<long long>(cfg.lc0.ready_timeout_ms);
     kv["engines.lc0.search_grace_ms"] = static_cast<long long>(cfg.lc0.search_grace_ms);
+
+    kv["fusion.mode"] = cfg.fusion.mode;
+    kv["fusion.disagreement_eval_gap_cp"] = static_cast<long long>(cfg.fusion.disagreementEvalGapCp);
+    kv["fusion.consensus_early_stop"] = cfg.fusion.consensusEarlyStop;
+    kv["fusion.tactical_margin_cp"] = static_cast<long long>(cfg.fusion.tacticalMarginCp);
+    kv["fusion.tactical_floor_cp"] = static_cast<long long>(cfg.fusion.tacticalFloorCp);
+    kv["fusion.w_sf_opening"] = cfg.fusion.wSfOpening;
+    kv["fusion.w_lc0_opening"] = cfg.fusion.wLc0Opening;
+    kv["fusion.w_sf_middlegame"] = cfg.fusion.wSfMiddlegame;
+    kv["fusion.w_lc0_middlegame"] = cfg.fusion.wLc0Middlegame;
+    kv["fusion.w_sf_tactical"] = cfg.fusion.wSfTactical;
+    kv["fusion.w_lc0_tactical"] = cfg.fusion.wLc0Tactical;
+    kv["fusion.w_sf_endgame"] = cfg.fusion.wSfEndgame;
+    kv["fusion.w_lc0_endgame"] = cfg.fusion.wLc0Endgame;
+    kv["fusion.syzygy_dir"] = std::string("bench/syzygy");
+    kv["fusion.syzygy_pieces"] = static_cast<long long>(5);
+
+    kv["data.stage_dir"] = std::string("stage");
+    kv["data.log_disagreements"] = cfg.fusion.logDisagreements;
+    kv["data.log_all"] = cfg.fusion.logAll;
+    kv["data.game_id_prefix"] = cfg.fusion.gameIdPrefix;
 
     std::string section;
     std::string line;
@@ -197,26 +245,24 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
         std::string key = trim(line.substr(0, eq));
         std::string rawVal = trim(line.substr(eq + 1));
         std::string fullKey = section.empty() ? key : (section + "." + key);
-
         if (rawVal.empty()) continue;
+
         if (rawVal.front() == '"') {
             size_t pos = 0;
             std::string val;
-            if (parseQuoted(rawVal, pos, val)) {
-                kv[fullKey] = val;
-            }
+            if (parseQuoted(rawVal, pos, val)) kv[fullKey] = val;
         } else if (rawVal.front() == '[') {
             std::vector<std::string> arr;
-            if (parseStringArray(rawVal, arr)) {
-                kv[fullKey] = arr;
-            }
+            if (parseStringArray(rawVal, arr)) kv[fullKey] = arr;
         } else if (rawVal == "true" || rawVal == "false") {
             kv[fullKey] = (rawVal == "true");
         } else {
+            bool hasDot = rawVal.find('.') != std::string::npos || rawVal.find('e') != std::string::npos ||
+                          rawVal.find('E') != std::string::npos;
             try {
-                kv[fullKey] = std::stoll(rawVal);
+                if (hasDot) kv[fullKey] = std::stod(rawVal);
+                else kv[fullKey] = static_cast<long long>(std::stoll(rawVal));
             } catch (...) {
-                // Unknown value: ignore
             }
         }
     }
@@ -227,11 +273,20 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     };
     auto getInt = [&](const std::string& k, int& dst) {
         auto it = kv.find(k);
-        if (it != kv.end()) {
-            if (std::holds_alternative<long long>(it->second)) dst = static_cast<int>(std::get<long long>(it->second));
-            else if (std::holds_alternative<std::string>(it->second)) {
-                try { dst = std::stoi(std::get<std::string>(it->second)); } catch (...) {}
-            }
+        if (it == kv.end()) return;
+        if (std::holds_alternative<long long>(it->second)) dst = static_cast<int>(std::get<long long>(it->second));
+        else if (std::holds_alternative<double>(it->second)) dst = static_cast<int>(std::get<double>(it->second));
+        else if (std::holds_alternative<std::string>(it->second)) {
+            try { dst = std::stoi(std::get<std::string>(it->second)); } catch (...) {}
+        }
+    };
+    auto getDouble = [&](const std::string& k, double& dst) {
+        auto it = kv.find(k);
+        if (it == kv.end()) return;
+        if (std::holds_alternative<double>(it->second)) dst = std::get<double>(it->second);
+        else if (std::holds_alternative<long long>(it->second)) dst = static_cast<double>(std::get<long long>(it->second));
+        else if (std::holds_alternative<std::string>(it->second)) {
+            try { dst = std::stod(std::get<std::string>(it->second)); } catch (...) {}
         }
     };
     auto getBool = [&](const std::string& k, bool& dst) {
@@ -244,6 +299,10 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
             dst = std::get<std::vector<std::string>>(it->second);
         }
     };
+
+    std::string baselineLockRel;
+    getString("identity.baseline_lock", baselineLockRel);
+    cfg.baseline_lock_path = resolveOptionalPath(home, baselineLockRel);
 
     getString("engine.primary", cfg.primary);
     getInt("engine.move_overhead_ms", cfg.move_overhead_ms);
@@ -283,6 +342,36 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getInt("engines.lc0.minibatch_size", cfg.lc0.minibatch_size);
     getInt("engines.lc0.ready_timeout_ms", cfg.lc0.ready_timeout_ms);
     getInt("engines.lc0.search_grace_ms", cfg.lc0.search_grace_ms);
+
+    // Fusion
+    getString("fusion.mode", cfg.fusion.mode);
+    getInt("fusion.disagreement_eval_gap_cp", cfg.fusion.disagreementEvalGapCp);
+    getBool("fusion.consensus_early_stop", cfg.fusion.consensusEarlyStop);
+    getInt("fusion.tactical_margin_cp", cfg.fusion.tacticalMarginCp);
+    getInt("fusion.tactical_floor_cp", cfg.fusion.tacticalFloorCp);
+    getDouble("fusion.w_sf_opening", cfg.fusion.wSfOpening);
+    getDouble("fusion.w_lc0_opening", cfg.fusion.wLc0Opening);
+    getDouble("fusion.w_sf_middlegame", cfg.fusion.wSfMiddlegame);
+    getDouble("fusion.w_lc0_middlegame", cfg.fusion.wLc0Middlegame);
+    getDouble("fusion.w_sf_tactical", cfg.fusion.wSfTactical);
+    getDouble("fusion.w_lc0_tactical", cfg.fusion.wLc0Tactical);
+    getDouble("fusion.w_sf_endgame", cfg.fusion.wSfEndgame);
+    getDouble("fusion.w_lc0_endgame", cfg.fusion.wLc0Endgame);
+
+    std::string syzDir;
+    getString("fusion.syzygy_dir", syzDir);
+    getInt("fusion.syzygy_pieces", cfg.syzygy_pieces);
+    cfg.syzygy_dir = resolveOptionalPath(home, syzDir);
+    cfg.stockfish.syzygy_dir = cfg.syzygy_dir;
+    cfg.stockfish.syzygy_pieces = cfg.syzygy_pieces;
+
+    // Data
+    std::string stageDir;
+    getString("data.stage_dir", stageDir);
+    getBool("data.log_disagreements", cfg.fusion.logDisagreements);
+    getBool("data.log_all", cfg.fusion.logAll);
+    getString("data.game_id_prefix", cfg.fusion.gameIdPrefix);
+    cfg.fusion.stageDir = resolveOptionalPath(home, stageDir);
 
     cfg.stockfish.name = "stockfish";
     cfg.lc0.name = "lc0";
