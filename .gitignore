@@ -14,6 +14,8 @@
 /models/*.ranker
 /models/*.onnx
 /models/*.bin
+# Candidate ranker weights/reports staged locally before promotion review (archived on H:)
+/models/candidates/
 
 # Bench runtime outputs
 /bench/results/*

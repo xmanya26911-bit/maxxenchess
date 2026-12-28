@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import queue
 import shutil
 import subprocess
@@ -17,10 +18,12 @@ import threading
 import time
 from pathlib import Path
 
-HOME = Path(r"D:\MAXXENCHESS")
+HOME = Path(os.environ.get("MAXXEN_HOME", r"D:\MAXXENCHESS"))
 SCRIPT_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(HOME / "tools" / "pylibs"))
-sys.path.insert(0, str(SCRIPT_DIR))
+if (HOME / "tools" / "pylibs").is_dir():
+    sys.path.insert(0, str(HOME / "tools" / "pylibs"))
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
 import chess  # noqa: E402
 import oracle_label as ol  # noqa: E402
@@ -296,7 +299,7 @@ def process_records(records: list[dict], args) -> tuple[list[dict], list[str]]:
     errors: list[str] = []
     out: list[dict] = []
     lc = None
-    ol.init_worker(args.syzygy_dir, args.sf_threads, args.sf_hash)
+    ol.init_worker(args.syzygy_dir, args.sf_threads, args.sf_hash, args.sf_exe)
     lc0_meta = {
         "backend_args": args.lc0_args.split(),
         "net": Path(args.lc0_weights).name,
@@ -343,7 +346,8 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--probe-depth", type=int, default=14)
-    ap.add_argument("--syzygy-dir", default=str(HOME / "bench" / "syzygy"))
+    ap.add_argument("--syzygy-dir", default=str(ol.SYZYGY_DIR))
+    ap.add_argument("--sf-exe", default=str(ol.SF_EXE))
     ap.add_argument("--sf-threads", type=int, default=1)
     ap.add_argument("--sf-hash", type=int, default=128)
     ap.add_argument("--lc0-exe", default=str(HOME / "engines" / "lc0" / "onnx-dml" / "lc0.exe"))
@@ -356,6 +360,7 @@ def main() -> int:
     ap.add_argument("--lc0-nodes", type=int, default=0)
     ap.add_argument("--shard-index", type=int, default=-1)
     ap.add_argument("--shard-count", type=int, default=0)
+    ap.add_argument("--worker-timeout", type=int, default=14400)
     args = ap.parse_args()
 
     records = []
@@ -394,20 +399,21 @@ def main() -> int:
                 "--in", args.inp, "--out", str(part),
                 "--workers", "1", "--shard-index", str(i), "--shard-count", str(workers),
                 "--probe-depth", str(args.probe_depth), "--syzygy-dir", args.syzygy_dir,
+                "--sf-exe", args.sf_exe,
                 "--sf-threads", str(args.sf_threads), "--sf-hash", str(args.sf_hash),
                 "--lc0-exe", args.lc0_exe, f"--lc0-args={args.lc0_args}",
                 "--lc0-weights", args.lc0_weights, "--lc0-threads", str(args.lc0_threads),
                 "--lc0-minibatch", str(args.lc0_minibatch), "--lc0-multipv", str(args.lc0_multipv),
                 "--lc0-movetime-ms", str(args.lc0_movetime_ms), "--lc0-nodes", str(args.lc0_nodes),
             ]
-            procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=None, text=True))
         errors: list[str] = []
         out = []
         for i, p in enumerate(procs):
-            so, se = p.communicate(timeout=7200)
+            so, _ = p.communicate(timeout=max(60, args.worker_timeout))
             if p.returncode != 0:
-                errors.append(f"worker {i} rc={p.returncode}: {se[-500:]}")
-                print(f"worker {i} failed rc={p.returncode}: {se[-500:]}", file=sys.stderr, flush=True)
+                errors.append(f"worker {i} rc={p.returncode}")
+                print(f"worker {i} failed rc={p.returncode}", file=sys.stderr, flush=True)
         for pf in part_files:
             if pf.is_file():
                 with gzip.open(pf, "rt", encoding="utf-8") as pin:

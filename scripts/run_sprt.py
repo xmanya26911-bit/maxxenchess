@@ -278,7 +278,7 @@ def main() -> int:
             eng_b.append(f"arg={a}")
         eng_b += [
             f"option.Threads={args.lc0_threads}",
-            f"option.MiniBatchSize={args.lc0_minibatch}",
+            f"option.MinibatchSize={args.lc0_minibatch}",
         ]
         if args.lc0_option_multipv > 0:
             eng_b.append(f"option.MultiPV={args.lc0_option_multipv}")

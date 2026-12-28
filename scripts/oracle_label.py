@@ -13,20 +13,25 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import shutil
 import sys
 import time
 from pathlib import Path
 
-HOME = Path(r"D:\MAXXENCHESS")
-sys.path.insert(0, str(HOME / "tools" / "pylibs"))
+HOME = Path(os.environ.get("MAXXEN_HOME", r"D:\MAXXENCHESS"))
+SCRIPT_DIR = Path(__file__).resolve().parent
+if (HOME / "tools" / "pylibs").is_dir():
+    sys.path.insert(0, str(HOME / "tools" / "pylibs"))
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
 import chess  # noqa: E402
 import chess.engine  # noqa: E402
 import chess.syzygy  # noqa: E402
 
-SF_EXE = HOME / "engines" / "stockfish-19" / "stockfish.exe"
-SYZYGY_DIR = HOME / "bench" / "syzygy"
+SF_EXE = Path(os.environ.get("MAXXEN_SF_EXE", str(HOME / "engines" / "stockfish-19" / "stockfish.exe")))
+SYZYGY_DIR = Path(os.environ.get("MAXXEN_SYZYGY_DIR", str(HOME / "bench" / "syzygy")))
 K_LOGISTIC = 0.00368208
 
 _ENGINE = None
@@ -47,9 +52,10 @@ def split_for_family(family: str) -> str:
     return "test"
 
 
-def init_worker(syzygy_dir: str, threads: int, hash_mb: int):
+def init_worker(syzygy_dir: str, threads: int, hash_mb: int, sf_exe: str | None = None):
     global _ENGINE, _TB
-    _ENGINE = chess.engine.SimpleEngine.popen_uci(str(SF_EXE))
+    exe_path = Path(sf_exe) if sf_exe else SF_EXE
+    _ENGINE = chess.engine.SimpleEngine.popen_uci(str(exe_path))
     _ENGINE.configure({"Threads": threads, "Hash": hash_mb, "UCI_ShowWDL": True})
     _TB = None
     if syzygy_dir and Path(syzygy_dir).is_dir():
@@ -246,7 +252,7 @@ def label_one(rec: dict, sf_depth: int, probe_depth: int, multipv: int, max_cand
 def process_shard(positions: list[dict], args) -> tuple[list[dict], list[str]]:
     records: list[dict] = []
     errors: list[str] = []
-    init_worker(args.syzygy_dir, args.sf_threads, args.sf_hash)
+    init_worker(args.syzygy_dir, args.sf_threads, args.sf_hash, getattr(args, "sf_exe", None))
     try:
         for idx, rec in enumerate(positions):
             try:
@@ -285,6 +291,7 @@ def main() -> int:
     ap.add_argument("--multipv", type=int, default=5)
     ap.add_argument("--max-candidates", type=int, default=4)
     ap.add_argument("--syzygy-dir", default=str(SYZYGY_DIR))
+    ap.add_argument("--sf-exe", default=str(SF_EXE))
     ap.add_argument("--max-positions", type=int, default=0)
     ap.add_argument("--sf-threads", type=int, default=1)
     ap.add_argument("--sf-hash", type=int, default=128)
@@ -338,7 +345,8 @@ def main() -> int:
                 "--workers", "1", "--shard-index", str(i), "--shard-count", str(workers),
                 "--sf-depth", str(args.sf_depth), "--probe-depth", str(args.probe_depth),
                 "--multipv", str(args.multipv), "--max-candidates", str(args.max_candidates),
-                "--syzygy-dir", args.syzygy_dir, "--max-positions", str(args.max_positions),
+                "--syzygy-dir", args.syzygy_dir, "--sf-exe", args.sf_exe,
+                "--max-positions", str(args.max_positions),
                 "--sf-threads", str(args.sf_threads), "--sf-hash", str(args.sf_hash),
             ]
             procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))

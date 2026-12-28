@@ -297,7 +297,7 @@ bool UciEngine::handshakeAndConfigure(std::string& err) {
     } else if (name_ == "lc0") {
         if (cfg_.threads > 0) setOptionIfSupported("Threads", std::to_string(cfg_.threads));
         if (cfg_.multipv > 0) setOptionIfSupported("MultiPV", std::to_string(cfg_.multipv));
-        if (cfg_.minibatch_size > 0) setOptionIfSupported("MiniBatchSize", std::to_string(cfg_.minibatch_size));
+        if (cfg_.minibatch_size > 0) setOptionIfSupported("MinibatchSize", std::to_string(cfg_.minibatch_size));
         setOptionIfSupported("UCI_ShowWDL", "true");
         setOptionIfSupported("ScoreType", "centipawn");
     }
