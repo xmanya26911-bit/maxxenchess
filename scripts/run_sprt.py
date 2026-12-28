@@ -354,7 +354,7 @@ def main() -> int:
         "-pgnout", str(pgn),
     ]
     if args.debug:
-        cmd.append("-debug")
+        cmd += ["-debug", "all"]
 
     t0 = time.time()
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=72000)
