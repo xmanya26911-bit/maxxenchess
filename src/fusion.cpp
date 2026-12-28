@@ -1,4 +1,6 @@
 #include "maxxen/fusion.hpp"
+#include "maxxen/ranker.hpp"
+#include "maxxen/syzygy.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -181,7 +183,9 @@ PositionFeatures extractPositionFeatures(const std::string& positionCmd, std::st
 FusionDecision fuseCandidates(const PositionFeatures& pos,
                               const SearchResult& sf,
                               const SearchResult& lc0,
-                              const FusionConfig& cfg) {
+                              const FusionConfig& cfg,
+                              const RankerModel* ranker,
+                              const SyzygyTablebase* syzygy) {
     FusionDecision dec;
     dec.pos = pos;
     const bool sfAvail = sf.ok && validMove(sf.bestmove);
@@ -203,6 +207,10 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
             f.sfMate = c.mate;
             f.sfDepth = c.depth;
             f.sfNodes = c.nodes;
+            f.sfHasWdl = c.hasWdl;
+            f.sfWdl[0] = c.wdlWin;
+            f.sfWdl[1] = c.wdlDraw;
+            f.sfWdl[2] = c.wdlLoss;
             f.sfPv = c.pv;
         }
     };
@@ -341,6 +349,35 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
     dec.weightSf = wSf;
     dec.weightLc0 = wLc0;
 
+    // Syzygy 5-piece probing per candidate (when available).
+    const bool rootInTb = syzygy && syzygy->active() &&
+                          static_cast<unsigned>(pos.totalPieces) <= syzygy->maxPieces() &&
+                          pos.board.castlingRights().isEmpty();
+    for (auto& kv : items) {
+        auto& f = kv.second;
+        if (!syzygy || !syzygy->active()) continue;
+        try {
+            chess::Move m = chess::uci::uciToMove(pos.board, f.move);
+            if (m == chess::Move::NO_MOVE || !pos.board.isLegal(m)) continue;
+            int wdl = 0, dtz = 0;
+            if (syzygy->probeAfterMove(pos.board, m, wdl, &dtz)) {
+                f.syzHas = true;
+                f.syzWdl = wdl;
+                f.syzDtz = dtz;
+                switch (wdl) {
+                    case 2: f.syzygyScore = 1.0; break;
+                    case 1: f.syzygyScore = 0.75; break;
+                    case 0: f.syzygyScore = 0.5; break;
+                    case -1: f.syzygyScore = 0.25; break;
+                    default: f.syzygyScore = 0.0; break;
+                }
+                addUniqueFlag(f.tacticalFlags, "syzygy");
+            }
+        } catch (...) {
+            // Invalid move token: leave Syzygy fields unset.
+        }
+    }
+
     // Score every merged candidate.
     const double missingPenalty = 0.08;
     for (auto& kv : items) {
@@ -363,20 +400,37 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
 
         double score = wSf * sfExp + wLc0 * lc0Exp;
         if (f.inSf && f.inLc0) score += 0.01;
+        if (f.syzHas) {
+            if (rootInTb) {
+                double dtzTie = 0.0;
+                if (f.syzDtz != 0) {
+                    double mag = std::min(std::abs(f.syzDtz), 100) * 0.0002;
+                    dtzTie = (f.syzWdl > 0) ? -mag : ((f.syzWdl < 0) ? mag : 0.0);
+                }
+                score = f.syzygyScore + dtzTie + 0.0001 * score;
+                dec.syzygyUsed = true;
+            } else if (f.syzWdl > 0) {
+                score += 0.05;
+            } else if (f.syzWdl < 0) {
+                score -= 0.05;
+            }
+        }
+        f.baseScore = score;
+        f.gatePenalty = 0.0;
 
         if (sfAvail) {
             double drop = cpFromExpected(sfBestExp) - cpFromExpected(sfExp);
             if (drop > cfg.tacticalFloorCp) {
-                score -= 0.35;
+                f.gatePenalty += 0.35;
                 addUniqueFlag(f.tacticalFlags, "sf_floor_penalty");
             }
             if (sfTopHasMate && sfTopMate > 0) {
                 if (!(f.sfHasMate && f.sfMate > 0)) {
-                    score -= 0.50;
+                    f.gatePenalty += 0.50;
                     addUniqueFlag(f.tacticalFlags, "sf_mate_penalty");
                 }
             } else if (f.sfHasMate && f.sfMate < 0) {
-                score -= 1.0;
+                f.gatePenalty += 1.0;
                 addUniqueFlag(f.tacticalFlags, "sf_losing_mate");
             }
         }
@@ -384,8 +438,67 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
         for (const auto& fl : analyzeMoveFlags(pos.board, f.move)) {
             addUniqueFlag(f.tacticalFlags, fl);
         }
-        f.fusedScore = score;
+        f.fusedScore = f.baseScore - f.gatePenalty;
     }
+
+    // Level 3 candidate-ranking model (optional).
+    double appliedRankerWeight = 0.0;
+    if (ranker && cfg.rankerEnabled && cfg.rankerWeight > 0.0 && !items.empty()) {
+        std::vector<FusedCandidate> tmp;
+        tmp.reserve(items.size());
+        for (const auto& kv : items) tmp.push_back(kv.second);
+        std::vector<double> logits;
+        if (ranker->scoreCandidates(pos, dec.positionClass, tmp, logits) &&
+            logits.size() == tmp.size()) {
+            double mx = *std::max_element(logits.begin(), logits.end());
+            std::vector<double> probs(logits.size(), 0.0);
+            double sum = 0.0;
+            for (size_t i = 0; i < logits.size(); ++i) {
+                probs[i] = std::exp(logits[i] - mx);
+                sum += probs[i];
+            }
+            if (sum > 0.0) {
+                double maxProb = 0.0;
+                for (size_t i = 0; i < probs.size(); ++i) {
+                    probs[i] /= sum;
+                    if (probs[i] > maxProb) maxProb = probs[i];
+                }
+                bool useRanker = (maxProb >= cfg.rankerConfidenceThreshold);
+                for (size_t i = 0; i < tmp.size(); ++i) {
+                    auto& f = items[tmp[i].move];
+                    f.rankerLogit = logits[i];
+                    f.rankerProb = probs[i];
+                    f.rankerUsed = useRanker;
+                }
+                if (useRanker) appliedRankerWeight = cfg.rankerWeight;
+            }
+        }
+    }
+    if (appliedRankerWeight > 0.0) {
+        auto sigmoid = [](double x) { return 1.0 / (1.0 + std::exp(-x)); };
+        for (auto& kv : items) {
+            auto& f = kv.second;
+            double blended = (1.0 - appliedRankerWeight) * f.baseScore +
+                             appliedRankerWeight * sigmoid(f.rankerLogit);
+            f.fusedScore = blended - f.gatePenalty;
+        }
+    }
+    // Exact Syzygy tablebase routing takes precedence inside 5-piece endgames.
+    if (rootInTb && dec.syzygyUsed) {
+        for (auto& kv : items) {
+            auto& f = kv.second;
+            if (!f.syzHas) continue;
+            double dtzTie = 0.0;
+            if (f.syzDtz != 0) {
+                double mag = std::min(std::abs(f.syzDtz), 100) * 0.0002;
+                dtzTie = (f.syzWdl > 0) ? -mag : ((f.syzWdl < 0) ? mag : 0.0);
+            }
+            f.fusedScore = f.syzygyScore + dtzTie + 0.0001 * f.baseScore - f.gatePenalty;
+        }
+        appliedRankerWeight = 0.0;
+    }
+    dec.rankerWeight = appliedRankerWeight;
+    dec.rankerUsed = (appliedRankerWeight > 0.0);
 
     // Disagreement detection.
     const bool bothAvail = sfAvail && lc0Avail;
@@ -452,6 +565,9 @@ std::string fusionSummary(const FusionDecision& dec) {
         << " reason=" << (dec.disagreementReason.empty() ? "none" : dec.disagreementReason)
         << " w_sf=" << dec.weightSf
         << " w_lc0=" << dec.weightLc0
+        << " ranker=" << (dec.rankerUsed ? 1 : 0)
+        << " w_rank=" << dec.rankerWeight
+        << " syz=" << (dec.syzygyUsed ? 1 : 0)
         << " chosen=" << dec.bestmove
         << " merged=" << dec.merged.size();
     return oss.str();

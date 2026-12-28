@@ -1,6 +1,6 @@
 {
   "lock_version": 1,
-  "locked_utc": "2026-12-28T18:33:13Z",
+  "locked_utc": "2026-12-28T19:19:50Z",
   "project": "MAXXEN 1.0.0",
   "closure": "M0 immutable baselines",
   "engines": {
@@ -95,12 +95,101 @@
       "commit": "19b1ba5988df79135383892bd9c5131a7d2ce7b8",
       "path": "third_party/chess/chess.hpp",
       "sha256": "8fe32a50b9a4ceab155ed357230679067d9331867dc433b126631f3360b20a26"
+    },
+    "fathom": {
+      "repo": "jdart1/Fathom",
+      "commit": "c9c6fef0dddc05d2e242c183acf5833149ab676d",
+      "license": "MIT",
+      "path": "third_party/fathom/src/tbprobe.c",
+      "sha256": "8874ea804b249454de43e4d837cbf76531ed962cdc9682efed04f09513070600",
+      "header_sha256": "1f245e63258cfbffe55f67e2c99c6e3d309618d48e9f0d0bba8a7b43f5ad702a"
     }
   },
   "ranker": {
     "model_file": "maxxen1.0.0.ranker",
-    "schema_version": 1,
-    "status": "pending-M4-training"
+    "model_path": "models/maxxen1.0.0.ranker",
+    "bytes": 17195,
+    "sha256": "4c5e99a1d85f727689413c072636bcb34a866321f91328c560f8821c6710fc5d",
+    "schema_version": 2,
+    "status": "M4-trained-local-SF14-Lc0T1",
+    "training_dataset_id": "labeled-oracle-q-m4-seed-1000",
+    "feature_version": 2,
+    "feature_dim": 49,
+    "hidden_dim": 24,
+    "val_metrics": {
+      "count": 167,
+      "loss": 1.4065,
+      "exact_top1_acc": 0.6108,
+      "optimal_tie_acc": 0.9461,
+      "mean_regret_model": 0.001093,
+      "mean_regret_sf_top1": 0.001093,
+      "mean_regret_level2": 0.002416,
+      "mean_regret_rank_blended": 0.001778,
+      "vs_level2_better_equal_worse": [
+        4,
+        161,
+        2
+      ],
+      "per_phase": {
+        "opening": {
+          "count": 7,
+          "mean_regret_model": 7.1e-05,
+          "mean_regret_level2": 0.018286
+        },
+        "middlegame": {
+          "count": 86,
+          "mean_regret_model": 0.002116,
+          "mean_regret_level2": 0.003203
+        },
+        "endgame": {
+          "count": 2,
+          "mean_regret_model": 0.0,
+          "mean_regret_level2": 0.0
+        },
+        "tactical": {
+          "count": 72,
+          "mean_regret_model": 0.0,
+          "mean_regret_level2": 0.0
+        }
+      }
+    },
+    "test_metrics": {
+      "count": 92,
+      "loss": 1.46084,
+      "exact_top1_acc": 0.6413,
+      "optimal_tie_acc": 0.9022,
+      "mean_regret_model": 0.005353,
+      "mean_regret_sf_top1": 0.005353,
+      "mean_regret_level2": 0.008413,
+      "mean_regret_rank_blended": 0.004929,
+      "vs_level2_better_equal_worse": [
+        1,
+        90,
+        1
+      ],
+      "per_phase": {
+        "opening": {
+          "count": 11,
+          "mean_regret_model": 0.025818,
+          "mean_regret_level2": 0.025818
+        },
+        "middlegame": {
+          "count": 38,
+          "mean_regret_model": 0.005487,
+          "mean_regret_level2": 0.012895
+        },
+        "endgame": {
+          "count": 7,
+          "mean_regret_model": 0.0,
+          "mean_regret_level2": 0.0
+        },
+        "tactical": {
+          "count": 36,
+          "mean_regret_model": 0.0,
+          "mean_regret_level2": 0.0
+        }
+      }
+    }
   },
   "artifacts": [
     {

@@ -49,6 +49,31 @@ def main() -> int:
         ),
     }
 
+    ranker_model = D_ROOT / "models" / "maxxen1.0.0.ranker"
+    ranker_report_path = D_ROOT / "models" / "maxxen1.0.0.report.json"
+    ranker_entry = {
+        "model_file": "maxxen1.0.0.ranker",
+        "schema_version": 1,
+        "status": "pending-M4-training",
+    }
+    if ranker_model.is_file():
+        ranker_entry = {
+            "model_file": "maxxen1.0.0.ranker",
+            "model_path": "models/maxxen1.0.0.ranker",
+            "bytes": ranker_model.stat().st_size,
+            "sha256": sha256_file(ranker_model),
+            "schema_version": 2,
+            "status": "M4-trained-local-SF14-Lc0T1",
+            "training_dataset_id": "labeled-oracle-q-m4-seed-1000",
+        }
+        if ranker_report_path.is_file():
+            rep = json.loads(ranker_report_path.read_text(encoding="utf-8"))
+            ranker_entry["feature_version"] = rep.get("feature_version", 2)
+            ranker_entry["feature_dim"] = rep.get("feature_dim")
+            ranker_entry["hidden_dim"] = rep.get("hidden_dim")
+            ranker_entry["val_metrics"] = rep.get("val_metrics")
+            ranker_entry["test_metrics"] = rep.get("test_metrics")
+
     lock = {
         "lock_version": 1,
         "locked_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -169,13 +194,25 @@ def main() -> int:
                     if (D_ROOT / "third_party/chess/chess.hpp").is_file()
                     else None
                 ),
-            }
+            },
+            "fathom": {
+                "repo": "jdart1/Fathom",
+                "commit": "c9c6fef0dddc05d2e242c183acf5833149ab676d",
+                "license": "MIT",
+                "path": "third_party/fathom/src/tbprobe.c",
+                "sha256": (
+                    sha256_file(D_ROOT / "third_party/fathom/src/tbprobe.c")
+                    if (D_ROOT / "third_party/fathom/src/tbprobe.c").is_file()
+                    else None
+                ),
+                "header_sha256": (
+                    sha256_file(D_ROOT / "third_party/fathom/src/tbprobe.h")
+                    if (D_ROOT / "third_party/fathom/src/tbprobe.h").is_file()
+                    else None
+                ),
+            },
         },
-        "ranker": {
-            "model_file": "maxxen1.0.0.ranker",
-            "schema_version": 1,
-            "status": "pending-M4-training",
-        },
+        "ranker": ranker_entry,
         "artifacts": list(arts.values()),
     }
 

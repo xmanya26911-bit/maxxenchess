@@ -3,7 +3,7 @@
 
 Model: shared listwise MLP over engineered candidate features (numpy implementation),
 trained with Adam on soft oracle_expected distributions. Exports a compact text weight
-file (`maxxen1.0.0.ranker`) designed for fast CPU inference in C++.
+file (`maxxen1.0.0.ranker`, MAXXENRANKER 1|2) for fast CPU inference in C++.
 """
 from __future__ import annotations
 
@@ -16,145 +16,30 @@ import time
 from pathlib import Path
 
 HOME = Path(r"D:\MAXXENCHESS")
+SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOME / "tools" / "pylibs"))
+sys.path.insert(0, str(SCRIPT_DIR))
 
 import chess  # noqa: E402
 import numpy as np  # noqa: E402
 
-PIECE_VALUES = {chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
-
-FEATURE_NAMES = [
-    "ply_norm",
-    "phase_opening",
-    "phase_middlegame",
-    "phase_endgame",
-    "material_norm",
-    "white_to_move",
-    "in_check",
-    "sf_rank_inv",
-    "is_sf_top",
-    "sf_cp_norm",
-    "sf_has_cp",
-    "sf_mate_norm",
-    "sf_has_mate",
-    "sf_wdl_win",
-    "sf_wdl_draw",
-    "sf_wdl_loss",
-    "sf_pv_len_norm",
-    "sf_depth_norm",
-    "is_capture",
-    "is_check",
-    "is_castle",
-    "is_promotion",
-    "is_en_passant",
-    "syz_has",
-    "syz_wdl_norm",
-    "syz_dtz_norm",
-    "sf_rank_gap_norm",
-    "sf_cp_minus_top_norm",
-]
-
-
-def clamp(x: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, x))
+from ranker_features import (  # noqa: E402
+    FEATURE_NAMES_V1,
+    FEATURE_NAMES_V2,
+    derive_position_class,
+    export_ranker,
+    is_syzygy_override,
+    level2_scores,
+    ranker_predict,
+    record_features,
+    softmax,
+)
 
 
 def open_jsonl(path: Path):
     if str(path).endswith(".gz"):
         return gzip.open(path, "rt", encoding="utf-8")
     return path.open("r", encoding="utf-8")
-
-
-def non_pawn_material(board: chess.Board) -> int:
-    total = 0
-    for pt, val in PIECE_VALUES.items():
-        total += (len(board.pieces(pt, chess.WHITE)) + len(board.pieces(pt, chess.BLACK))) * val
-    return total
-
-
-def move_flags(board: chess.Board, move_uci: str):
-    try:
-        mv = chess.Move.from_uci(move_uci)
-        if mv not in board.legal_moves:
-            return (0.0, 0.0, 0.0, 0.0, 0.0)
-        cap = 1.0 if board.is_capture(mv) else 0.0
-        castle = 1.0 if board.is_castling(mv) else 0.0
-        ep = 1.0 if board.is_en_passant(mv) else 0.0
-        promo = 1.0 if mv.promotion is not None else 0.0
-        b2 = board.copy(stack=False)
-        b2.push(mv)
-        chk = 1.0 if b2.is_check() else 0.0
-        return (cap, chk, castle, promo, ep)
-    except Exception:
-        return (0.0, 0.0, 0.0, 0.0, 0.0)
-
-
-def record_features(rec: dict) -> np.ndarray:
-    board = chess.Board(rec["fen"])
-    ply_norm = min(rec.get("ply", 0), 120) / 120.0
-    phase = rec.get("phase", "middlegame")
-    phase_opening = 1.0 if phase == "opening" else 0.0
-    phase_mid = 1.0 if phase == "middlegame" else 0.0
-    phase_end = 1.0 if phase == "endgame" else 0.0
-    material_norm = non_pawn_material(board) / 62.0
-    white_to_move = 1.0 if board.turn == chess.WHITE else 0.0
-    in_check = 1.0 if board.is_check() else 0.0
-
-    cands = rec["candidates"]
-    top_sf_cp = None
-    for c in cands:
-        if c.get("sf_rank") == 1 and c.get("sf_cp") is not None:
-            top_sf_cp = float(c["sf_cp"])
-            break
-
-    rows = []
-    for c in cands:
-        sf_rank = int(c.get("sf_rank", 1))
-        sf_cp = c.get("sf_cp")
-        sf_mate = c.get("sf_mate")
-        sf_wdl = c.get("sf_wdl")
-        if sf_wdl:
-            w, d, l = float(sf_wdl[0]), float(sf_wdl[1]), float(sf_wdl[2])
-        else:
-            w = d = l = 0.5
-        cap, chk, castle, promo, ep = move_flags(board, c["move_uci"])
-        syz_wdl = c.get("syzygy_wdl")
-        syz_dtz = c.get("syzygy_dtz")
-        cp_minus_top = 0.0
-        if sf_cp is not None and top_sf_cp is not None:
-            cp_minus_top = clamp(float(sf_cp) - top_sf_cp, -500.0, 500.0) / 500.0
-        row = [
-            ply_norm,
-            phase_opening,
-            phase_mid,
-            phase_end,
-            material_norm,
-            white_to_move,
-            in_check,
-            1.0 / max(1, sf_rank),
-            1.0 if sf_rank == 1 else 0.0,
-            clamp(float(sf_cp), -1000.0, 1000.0) / 1000.0 if sf_cp is not None else 0.0,
-            1.0 if sf_cp is not None else 0.0,
-            clamp(float(sf_mate), -10.0, 10.0) / 10.0 if sf_mate is not None else 0.0,
-            1.0 if sf_mate is not None else 0.0,
-            w, d, l,
-            min(len(c.get("sf_pv") or []), 12) / 12.0,
-            min(int(c.get("sf_depth") or 0), 30) / 30.0,
-            cap, chk, castle, promo, ep,
-            1.0 if syz_wdl is not None else 0.0,
-            clamp(float(syz_wdl) / 2.0, -1.0, 1.0) if syz_wdl is not None else 0.0,
-            clamp(float(syz_dtz or 0.0), -50.0, 50.0) / 50.0,
-            min(sf_rank - 1, 4) / 4.0,
-            cp_minus_top,
-        ]
-        rows.append(row)
-    return np.array(rows, dtype=np.float64)
-
-
-def softmax(x: np.ndarray) -> np.ndarray:
-    x = x - np.max(x)
-    e = np.exp(x)
-    return e / np.sum(e)
 
 
 def load_records(paths: list[Path]):
@@ -185,7 +70,8 @@ def forward(params, X: np.ndarray):
     return scores, (X, z1, a1)
 
 
-def listwise_loss_grad(params, batch: list[tuple[np.ndarray, np.ndarray]], temperature: float):
+def listwise_loss_grad(params, batch: list[tuple[np.ndarray, np.ndarray]], temperature: float,
+                       mse_weight: float = 0.0):
     total_loss = 0.0
     grads = {k: np.zeros_like(v) for k, v in params.items()}
     for X, target_exp in batch:
@@ -193,8 +79,14 @@ def listwise_loss_grad(params, batch: list[tuple[np.ndarray, np.ndarray]], tempe
         q = softmax(scores)
         p = softmax(target_exp * temperature)
         loss = -float(np.sum(p * np.log(q + 1e-12)))
+        dscores = (q - p).reshape(-1, 1)
+        if mse_weight > 0.0:
+            sig = 1.0 / (1.0 + np.exp(-scores))
+            diff = sig - target_exp
+            loss += mse_weight * float(np.mean(diff * diff))
+            d_mse = (2.0 * mse_weight / max(1, scores.size) * diff * sig * (1.0 - sig)).reshape(-1, 1)
+            dscores = dscores + d_mse
         total_loss += loss
-        dscores = (q - p).reshape(-1, 1)  # dL/dscores
         grads["W2"] += a1.T @ dscores
         grads["b2"] += np.sum(dscores, axis=0)
         da1 = dscores @ params["W2"].T
@@ -207,7 +99,34 @@ def listwise_loss_grad(params, batch: list[tuple[np.ndarray, np.ndarray]], tempe
     return total_loss / n, grads
 
 
-def evaluate(params, records: list[dict], temperature: float):
+def build_eval_cache(records: list[dict]) -> dict:
+    cache = {}
+    for r in records:
+        cands = r["candidates"]
+        board = chess.Board(r["fen"])
+        pos_class = derive_position_class(board, cands)
+        base, gate = level2_scores(r, board, pos_class)
+        target = np.array([float(c["oracle_expected"]) for c in cands], dtype=np.float64)
+        sf_idx = 0
+        for i, c in enumerate(cands):
+            if c.get("in_sf", True) and c.get("sf_rank") == 1:
+                sf_idx = i
+                break
+        cache[r["position_id"]] = {
+            "base": base,
+            "gate": gate,
+            "syz_override": is_syzygy_override(r, board),
+            "pos_class": pos_class,
+            "target": target,
+            "sf_idx": sf_idx,
+            "best": float(np.max(target)),
+        }
+    return cache
+
+
+def evaluate(params, records: list[dict], feature_version: int, temperature: float,
+             feat_cache: dict, blend_weight: float = 0.25, threshold: float = 0.25,
+             eval_cache: dict | None = None):
     n = len(records)
     if n == 0:
         return {"count": 0}
@@ -216,28 +135,87 @@ def evaluate(params, records: list[dict], temperature: float):
     optimal_tie = 0
     regret_model = 0.0
     regret_sf = 0.0
+    regret_level2 = 0.0
+    regret_blended = 0.0
+    better_l2 = 0
+    equal_l2 = 0
+    worse_l2 = 0
+    phase_counts = {"opening": 0, "middlegame": 0, "endgame": 0, "tactical": 0}
+    phase_regret_model = {"opening": 0.0, "middlegame": 0.0, "endgame": 0.0, "tactical": 0.0}
+    phase_regret_l2 = {"opening": 0.0, "middlegame": 0.0, "endgame": 0.0, "tactical": 0.0}
+
     for rec in records:
-        X = record_features(rec)
+        pid = rec["position_id"]
+        X = feat_cache[pid]
         scores, _ = forward(params, X)
         q = softmax(scores)
         cands = rec["candidates"]
-        target_exp = np.array([float(c["oracle_expected"]) for c in cands], dtype=np.float64)
+        if eval_cache is not None and pid in eval_cache:
+            aux = eval_cache[pid]
+            target_exp = aux["target"]
+            base = aux["base"]
+            gate = aux["gate"]
+            syz_override = aux["syz_override"]
+            pos_class = aux["pos_class"]
+            sf_idx = aux["sf_idx"]
+            best_exp = aux["best"]
+        else:
+            target_exp = np.array([float(c["oracle_expected"]) for c in cands], dtype=np.float64)
+            bool_board = chess.Board(rec["fen"])
+            pos_class = derive_position_class(bool_board, cands)
+            base, gate = level2_scores(rec, bool_board, pos_class)
+            syz_override = is_syzygy_override(rec, bool_board)
+            sf_idx = 0
+            for i, c in enumerate(cands):
+                if c.get("in_sf", True) and c.get("sf_rank") == 1:
+                    sf_idx = i
+                    break
+            best_exp = float(np.max(target_exp))
         p = softmax(target_exp * temperature)
         total_loss += -float(np.sum(p * np.log(q + 1e-12)))
-        best_exp = float(np.max(target_exp))
+
         chosen_idx = int(np.argmax(scores))
         if cands[chosen_idx]["move_uci"] == rec["oracle_best_move"]:
             exact_top += 1
         if abs(float(target_exp[chosen_idx]) - best_exp) < 1e-6:
             optimal_tie += 1
-        regret_model += best_exp - float(target_exp[chosen_idx])
-        # SF top-1 baseline (sf_rank == 1, else first)
-        sf_idx = 0
-        for i, c in enumerate(cands):
-            if c.get("sf_rank") == 1:
-                sf_idx = i
-                break
+        reg_m = best_exp - float(target_exp[chosen_idx])
+        regret_model += reg_m
+
         regret_sf += best_exp - float(target_exp[sf_idx])
+
+        l2_idx = int(np.argmax(base - gate))
+        reg_l2 = best_exp - float(target_exp[l2_idx])
+        regret_level2 += reg_l2
+
+        # C++ blended inference simulation (Syzygy override inside 5-piece endgames).
+        max_prob = float(np.max(q))
+        if (not syz_override) and blend_weight > 0.0 and max_prob >= threshold:
+            sig = 1.0 / (1.0 + np.exp(-scores))
+            fused = (1.0 - blend_weight) * base + blend_weight * sig - gate
+        else:
+            fused = base - gate
+        b_idx = int(np.argmax(fused))
+        regret_blended += best_exp - float(target_exp[b_idx])
+
+        if reg_m < reg_l2 - 1e-9:
+            better_l2 += 1
+        elif reg_m > reg_l2 + 1e-9:
+            worse_l2 += 1
+        else:
+            equal_l2 += 1
+        phase_counts[pos_class] = phase_counts.get(pos_class, 0) + 1
+        phase_regret_model[pos_class] = phase_regret_model.get(pos_class, 0.0) + reg_m
+        phase_regret_l2[pos_class] = phase_regret_l2.get(pos_class, 0.0) + reg_l2
+
+    per_phase = {}
+    for pk, cnt in phase_counts.items():
+        if cnt > 0:
+            per_phase[pk] = {
+                "count": cnt,
+                "mean_regret_model": round(phase_regret_model[pk] / cnt, 6),
+                "mean_regret_level2": round(phase_regret_l2[pk] / cnt, 6),
+            }
     return {
         "count": n,
         "loss": round(total_loss / n, 5),
@@ -245,53 +223,51 @@ def evaluate(params, records: list[dict], temperature: float):
         "optimal_tie_acc": round(optimal_tie / n, 4),
         "mean_regret_model": round(regret_model / n, 6),
         "mean_regret_sf_top1": round(regret_sf / n, 6),
+        "mean_regret_level2": round(regret_level2 / n, 6),
+        "mean_regret_rank_blended": round(regret_blended / n, 6),
+        "vs_level2_better_equal_worse": [better_l2, equal_l2, worse_l2],
+        "per_phase": per_phase,
     }
-
-
-def export_ranker(params, path: Path, hidden_dim: int):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [
-        "MAXXENRANKER 1",
-        f"input_dim {params['W1'].shape[0]}",
-        f"hidden_dim {hidden_dim}",
-        "features " + ",".join(FEATURE_NAMES),
-        "W1 " + " ".join(f"{v:.8g}" for v in params["W1"].reshape(-1)),
-        "b1 " + " ".join(f"{v:.8g}" for v in params["b1"].reshape(-1)),
-        "W2 " + " ".join(f"{v:.8g}" for v in params["W2"].reshape(-1)),
-        "b2 " + " ".join(f"{v:.8g}" for v in params["b2"].reshape(-1)),
-    ]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", nargs="+", required=True)
     ap.add_argument("--out", default=str(HOME / "models" / "maxxen1.0.0.ranker"))
-    ap.add_argument("--hidden", type=int, default=32)
+    ap.add_argument("--feature-version", type=int, choices=[1, 2], default=2)
+    ap.add_argument("--hidden", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=80)
     ap.add_argument("--lr", type=float, default=0.01)
+    ap.add_argument("--weight-decay", type=float, default=1e-4)
+    ap.add_argument("--mse-weight", type=float, default=0.0)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--temperature", type=float, default=12.0)
+    ap.add_argument("--eval-weight", type=float, default=0.25)
+    ap.add_argument("--eval-threshold", type=float, default=0.25)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
+    hidden = args.hidden if args.hidden > 0 else (64 if args.feature_version == 2 else 32)
     paths = [Path(p) for p in args.data]
     records = load_records(paths)
     train = [r for r in records if r.get("split") == "train"]
     val = [r for r in records if r.get("split") == "val"]
     test = [r for r in records if r.get("split") == "test"]
-    # Fallback if a small shard has only train/val: deterministically split by family if needed.
     if not train:
         train = records
+
     feat_cache = {}
+    target_cache = {}
     for r in records:
-        rows = record_features(r)
-        target = np.array([float(c["oracle_expected"]) for c in r["candidates"]], dtype=np.float64)
-        feat_cache[r["position_id"]] = (rows, target)
+        feat_cache[r["position_id"]] = record_features(r, args.feature_version)
+        target_cache[r["position_id"]] = np.array(
+            [float(c["oracle_expected"]) for c in r["candidates"]], dtype=np.float64
+        )
+    eval_cache = build_eval_cache(records)
 
     rng = np.random.default_rng(args.seed)
-    d = len(FEATURE_NAMES)
-    params = init_params(d, args.hidden, args.seed)
+    d = len(FEATURE_NAMES_V1 if args.feature_version == 1 else FEATURE_NAMES_V2)
+    params = init_params(d, hidden, args.seed)
     m = {k: np.zeros_like(v) for k, v in params.items()}
     v = {k: np.zeros_like(v) for k, v in params.items()}
     beta1, beta2, eps = 0.9, 0.999, 1e-8
@@ -299,7 +275,7 @@ def main() -> int:
     t0 = time.time()
     history = []
     best_val = None
-    best_params = {k: v.copy() for k, v in params.items()}
+    best_params = {k: val_k.copy() for k, val_k in params.items()}
 
     for epoch in range(1, args.epochs + 1):
         order = rng.permutation(len(train))
@@ -308,44 +284,60 @@ def main() -> int:
         for bstart in range(0, len(order), args.batch_size):
             batch = []
             for idx in order[bstart : bstart + args.batch_size]:
-                X, target = feat_cache[train[idx]["position_id"]]
-                batch.append((X, target))
-            loss, grads = listwise_loss_grad(params, batch, args.temperature)
+                pid = train[idx]["position_id"]
+                batch.append((feat_cache[pid], target_cache[pid]))
+            loss, grads = listwise_loss_grad(params, batch, args.temperature, args.mse_weight)
             epoch_loss += loss
             n_batches += 1
             step += 1
             for k in params:
-                g = grads[k] + 1e-5 * params[k]
+                g = grads[k] + args.weight_decay * params[k]
                 m[k] = beta1 * m[k] + (1 - beta1) * g
                 v[k] = beta2 * v[k] + (1 - beta2) * (g * g)
-                mhat = m[k] / (1 - beta1 ** step)
-                vhat = v[k] / (1 - beta2 ** step)
+                mhat = m[k] / (1 - beta1**step)
+                vhat = v[k] / (1 - beta2**step)
                 params[k] -= args.lr * mhat / (np.sqrt(vhat) + eps)
-        val_metrics = evaluate(params, val, args.temperature) if val else {}
+        val_metrics = evaluate(
+            params, val, args.feature_version, args.temperature, feat_cache,
+            args.eval_weight, args.eval_threshold, eval_cache,
+        ) if val else {}
         if val_metrics and val_metrics.get("count", 0) > 0:
             if best_val is None or val_metrics["loss"] < best_val:
                 best_val = val_metrics["loss"]
-                best_params = {k: v.copy() for k, v in params.items()}
+                best_params = {k: val_k.copy() for k, val_k in params.items()}
         if epoch == 1 or epoch % 10 == 0 or epoch == args.epochs:
-            history.append({"epoch": epoch, "train_loss": round(epoch_loss / max(1, n_batches), 5), "val": val_metrics})
+            history.append({
+                "epoch": epoch,
+                "train_loss": round(epoch_loss / max(1, n_batches), 5),
+                "val": val_metrics,
+            })
 
     if best_val is not None:
         params = best_params
     out_path = Path(args.out)
-    export_ranker(params, out_path, args.hidden)
+    export_ranker(params, out_path, hidden, args.feature_version)
     report = {
+        "feature_version": args.feature_version,
+        "feature_dim": d,
+        "hidden_dim": hidden,
+        "epochs": args.epochs,
+        "lr": args.lr,
+        "weight_decay": args.weight_decay,
+        "mse_weight": args.mse_weight,
+        "temperature": args.temperature,
+        "eval_weight": args.eval_weight,
+        "eval_threshold": args.eval_threshold,
         "train_records": len(train),
         "val_records": len(val),
         "test_records": len(test),
-        "feature_dim": d,
-        "hidden_dim": args.hidden,
-        "epochs": args.epochs,
-        "temperature": args.temperature,
         "model_path": str(out_path),
         "elapsed_sec": round(time.time() - t0, 2),
-        "val_metrics": evaluate(params, val, args.temperature),
-        "test_metrics": evaluate(params, test, args.temperature),
-        "train_metrics": evaluate(params, train, args.temperature),
+        "val_metrics": evaluate(params, val, args.feature_version, args.temperature, feat_cache,
+                                args.eval_weight, args.eval_threshold, eval_cache) if val else {"count": 0},
+        "test_metrics": evaluate(params, test, args.feature_version, args.temperature, feat_cache,
+                                 args.eval_weight, args.eval_threshold, eval_cache) if test else {"count": 0},
+        "train_metrics": evaluate(params, train, args.feature_version, args.temperature, feat_cache,
+                                  args.eval_weight, args.eval_threshold, eval_cache),
         "history_tail": history[-3:],
     }
     report_path = out_path.with_suffix(".report.json")

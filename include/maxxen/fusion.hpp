@@ -24,6 +24,11 @@ struct FusionConfig {
     double wSfEndgame = 0.70;
     double wLc0Endgame = 0.30;
 
+    bool rankerEnabled = false;
+    std::string rankerModelPath;
+    double rankerWeight = 0.25;
+    double rankerConfidenceThreshold = 0.25;
+
     std::string stageDir = "stage";
     bool logDisagreements = true;
     bool logAll = false;
@@ -55,6 +60,8 @@ struct FusedCandidate {
     int sfMate = 0;
     int sfDepth = 0;
     int64_t sfNodes = 0;
+    bool sfHasWdl = false;
+    double sfWdl[3] = {0.0, 0.0, 0.0};
     std::vector<std::string> sfPv;
 
     int lc0Rank = 0;
@@ -71,7 +78,16 @@ struct FusedCandidate {
     double sfScore = 0.5;
     double lc0Score = 0.5;
     double lc0Q = 0.5;
+    bool syzHas = false;
+    int syzWdl = 0;   // mover POV: -2..+2
+    int syzDtz = 0;   // mover POV DTZ
+    double syzygyScore = 0.5;
     double fusedScore = 0.0;
+    double baseScore = 0.0;
+    double gatePenalty = 0.0;
+    double rankerLogit = 0.0;
+    double rankerProb = 0.0;
+    bool rankerUsed = false;
     std::vector<std::string> tacticalFlags;
 };
 
@@ -85,9 +101,15 @@ struct FusionDecision {
     std::string disagreementReason;
     double weightSf = 0.5;
     double weightLc0 = 0.5;
+    double rankerWeight = 0.0;
+    bool rankerUsed = false;
+    bool syzygyUsed = false;
     PositionFeatures pos;
     std::vector<FusedCandidate> merged;
 };
+
+class RankerModel;
+class SyzygyTablebase;
 
 double expectedFromCp(int cp);
 double cpFromExpected(double expScore);
@@ -97,7 +119,9 @@ PositionFeatures extractPositionFeatures(const std::string& positionCmd, std::st
 FusionDecision fuseCandidates(const PositionFeatures& pos,
                               const SearchResult& sf,
                               const SearchResult& lc0,
-                              const FusionConfig& cfg);
+                              const FusionConfig& cfg,
+                              const RankerModel* ranker = nullptr,
+                              const SyzygyTablebase* syzygy = nullptr);
 std::string fusionSummary(const FusionDecision& dec);
 
 }  // namespace maxxen

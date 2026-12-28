@@ -1,6 +1,10 @@
 #include "maxxen/fusion.hpp"
+#include "maxxen/ranker.hpp"
+#include "maxxen/syzygy.hpp"
 
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <string>
 
@@ -135,5 +139,97 @@ int main() {
     require(df.bestmove == "e2e4", "missing lc0 fallback should pick SF best");
 
     std::cout << "FUSION_UNIT_TESTS_PASS" << std::endl;
+
+    // 5. Level 3 ranker integration (if trained model file exists).
+    RankerModel ranker;
+    std::string rerr;
+    if (ranker.load("D:/MAXXENCHESS/models/maxxen1.0.0.ranker", rerr)) {
+        FusionConfig rc = cfg;
+        rc.rankerEnabled = true;
+        rc.rankerWeight = 0.35;
+        rc.rankerConfidenceThreshold = 0.0;
+
+        FusionDecision r1 = fuseCandidates(startPos, sf, lc, rc, &ranker);
+        FusionDecision r2 = fuseCandidates(startPos, sf, lc, rc, &ranker);
+        require(r1.ok && r1.rankerUsed && std::abs(r1.rankerWeight - 0.35) < 1e-9,
+                "ranker should be active with threshold 0");
+        require(r1.bestmove == r2.bestmove,
+                "ranker fusion not deterministic");
+        require(std::abs(r1.merged.front().fusedScore - r2.merged.front().fusedScore) < 1e-12,
+                "ranker scores not deterministic");
+        double probSum = 0.0;
+        for (const auto& c : r1.merged) probSum += c.rankerProb;
+        require(std::abs(probSum - 1.0) < 1e-6, "ranker softmax probs do not sum to 1");
+
+        // Confidence fallback threshold above 1.0 must disable ranker and match no-ranker baseline.
+        FusionConfig rh = rc;
+        rh.rankerConfidenceThreshold = 2.0;
+        FusionDecision rfall = fuseCandidates(startPos, sf, lc, rh, &ranker);
+        require(!rfall.rankerUsed && rfall.rankerWeight == 0.0, "confidence fallback failed");
+        require(rfall.bestmove == d1.bestmove, "fallback should match no-ranker move");
+
+        // Safety gate still protects mate-in-1 even with ranker active.
+        FusionDecision rmate = fuseCandidates(matePos, sfMate, lcTact, rc, &ranker);
+        require(rmate.ok && rmate.bestmove == "f7g7", "ranker bypassed mate safety floor");
+
+        // Inference latency benchmark (< 2 ms per position target).
+        const int iters = 2000;
+        auto t0 = std::chrono::steady_clock::now();
+        std::vector<double> latLogits;
+        for (int i = 0; i < iters; ++i) {
+            ranker.scoreCandidates(startPos, "opening", r1.merged, latLogits);
+        }
+        auto t1 = std::chrono::steady_clock::now();
+        double avgMs = std::chrono::duration<double, std::milli>(t1 - t0).count() / iters;
+        require(avgMs < 2.0, "ranker inference latency exceeds 2ms: " + std::to_string(avgMs));
+        std::cout << "RANKER_UNIT_TESTS_PASS latency_ms=" << avgMs
+                  << " version=" << ranker.version() << std::endl;
+    } else {
+        std::cout << "RANKER_UNIT_TESTS_SKIP: " << rerr << std::endl;
+    }
+
+    // 6. Syzygy 5-piece probing via Fathom (if tablebase directory exists).
+    if (std::filesystem::is_directory("D:/MAXXENCHESS/bench/syzygy")) {
+        SyzygyTablebase tb;
+        require(tb.init("D:/MAXXENCHESS/bench/syzygy"), "syzygy tb_init failed");
+        require(tb.active() && tb.maxPieces() >= 5, "syzygy max pieces < 5");
+        chess::Board krk("8/8/8/8/4k3/8/8/4K2R w - - 0 1");
+        int wdl = 0;
+        require(tb.probeWdl(krk, wdl) && wdl == 2, "KRvK expected WDL +2, got " + std::to_string(wdl));
+        chess::Board kvk("8/8/8/8/4k3/8/8/4K3 w - - 0 1");
+        require(tb.probeWdl(kvk, wdl) && wdl == 0, "KvK expected WDL 0, got " + std::to_string(wdl));
+        chess::Move h1h8 = chess::uci::uciToMove(krk, "h1h8");
+        int wdlMover = 0, dtzMover = 0;
+        require(tb.probeAfterMove(krk, h1h8, wdlMover, &dtzMover),
+                "probeAfterMove h1h8 failed");
+        require(wdlMover == 2 && dtzMover == 28,
+                "KRvK h1h8 expected wdl=2 dtz=28, got wdl=" + std::to_string(wdlMover) +
+                    " dtz=" + std::to_string(dtzMover));
+
+        // Fusion must route <=5-piece endgames through exact Syzygy WDL.
+        PositionFeatures kqkPos = extractPositionFeatures(
+            "position fen 8/8/8/8/4k3/8/8/3QK3 w - - 0 1", err);
+        require(err.empty(), "KQK FEN parse error: " + err);
+        SearchResult sfKqk;
+        sfKqk.ok = true;
+        sfKqk.bestmove = "d1d5";  // blunders queen -> draw
+        sfKqk.candidates = {mkCand("d1d5", 1, true, 200), mkCand("e1f2", 2, true, -50)};
+        SearchResult lcKqk;
+        lcKqk.ok = true;
+        lcKqk.bestmove = "d1d5";
+        lcKqk.candidates = {mkCand("d1d5", 1, true, 200)};
+        FusionDecision dsyz = fuseCandidates(kqkPos, sfKqk, lcKqk, cfg, nullptr, &tb);
+        require(dsyz.ok && dsyz.syzygyUsed, "syzygy routing did not activate");
+        require(dsyz.bestmove == "e1f2",
+                "syzygy routing should pick winning e1f2 over drawing d1d5, got " + dsyz.bestmove);
+        bool sawSyzWdl = false;
+        for (const auto& c : dsyz.merged) {
+            if (c.move == "d1d5" && c.syzHas && c.syzWdl == 0) sawSyzWdl = true;
+        }
+        require(sawSyzWdl, "d1d5 should be marked Syzygy draw");
+        std::cout << "SYZYGY_UNIT_TESTS_PASS" << std::endl;
+    } else {
+        std::cout << "SYZYGY_UNIT_TESTS_SKIP: bench/syzygy missing" << std::endl;
+    }
     return 0;
 }

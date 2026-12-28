@@ -51,6 +51,30 @@ bool EngineSupervisor::initialize(std::string& err) {
 
     engineLockHash_ = DisagreementLogger::sha256FileHex(cfg_.baseline_lock_path);
 
+    rankerLoaded_ = false;
+    if (cfg_.fusion.rankerEnabled) {
+        std::string rerr;
+        if (rankerModel_.load(cfg_.fusion.rankerModelPath, rerr)) {
+            rankerLoaded_ = true;
+            logErr("ranker loaded: " + cfg_.fusion.rankerModelPath + " weight=" +
+                   std::to_string(cfg_.fusion.rankerWeight));
+        } else {
+            logErr("ranker disabled: " + rerr);
+        }
+    }
+
+    syzygyLoaded_ = false;
+    if (!cfg_.syzygy_dir.empty()) {
+        std::error_code sec;
+        if (std::filesystem::is_directory(cfg_.syzygy_dir, sec) && syzygy_.init(cfg_.syzygy_dir)) {
+            syzygyLoaded_ = true;
+            logErr("syzygy loaded: " + cfg_.syzygy_dir + " max_pieces=" +
+                   std::to_string(syzygy_.maxPieces()));
+        } else {
+            logErr("syzygy disabled: tablebase dir not initialized: " + cfg_.syzygy_dir);
+        }
+    }
+
     if (!sfOk && !lcOk) {
         err = "no engines available: sf=" + sfErr + "; lc0=" + lcErr;
         return false;
@@ -374,7 +398,9 @@ SearchResult EngineSupervisor::searchHybrid(const GoParams& params,
         lc0_->shutdown();
     }
 
-    FusionDecision dec = fuseCandidates(pos, sfRes, lcRes, cfg_.fusion);
+    FusionDecision dec = fuseCandidates(pos, sfRes, lcRes, cfg_.fusion,
+                                        rankerLoaded_ ? &rankerModel_ : nullptr,
+                                        syzygyLoaded_ ? &syzygy_ : nullptr);
 
     const bool shouldLog = cfg_.fusion.logAll || (cfg_.fusion.logDisagreements && dec.disagreement);
     if (shouldLog && dec.ok) {

@@ -109,6 +109,72 @@ def probe_syzygy(board_after: chess.Board):
         return None, None
 
 
+def score_candidate_move(board: chess.Board, move: chess.Move, probe_depth: int):
+    """Deep-probe one candidate move and return oracle scoring fields.
+
+    Returns (oracle_cp, oracle_mate, oracle_exp, syz_wdl, syz_dtz, used_syzygy).
+    """
+    mover_color = board.turn
+    b2 = board.copy(stack=False)
+    b2.push(move)
+    syz_wdl = None
+    syz_dtz = None
+
+    if b2.is_checkmate():
+        return 30000, 1, 1.0, 2, 0, True
+    if (
+        b2.is_stalemate()
+        or b2.is_insufficient_material()
+        or b2.is_seventyfive_moves()
+        or b2.is_fivefold_repetition()
+    ):
+        return 0, None, 0.5, 0, 0, True
+
+    syz_wdl, syz_dtz = probe_syzygy(b2)
+    pinfo = _ENGINE.analyse(b2, chess.engine.Limit(depth=probe_depth))
+    if isinstance(pinfo, list):
+        pinfo = pinfo[0]
+    p_score = pinfo["score"].pov(mover_color)
+    p_cp, p_mate = score_to_cp_mate(p_score)
+    p_wdl = extract_wdl(pinfo, mover_color)
+
+    if syz_wdl is not None:
+        dtz_mag = min(abs(syz_dtz) if syz_dtz is not None else 0, 500)
+        if syz_wdl == 2:
+            oracle_exp = 1.0
+            oracle_cp = 30000 - dtz_mag
+        elif syz_wdl == 1:
+            oracle_exp = 0.75
+            oracle_cp = 10000 - dtz_mag
+        elif syz_wdl == 0:
+            oracle_exp = 0.5
+            oracle_cp = 0
+        elif syz_wdl == -1:
+            oracle_exp = 0.25
+            oracle_cp = -10000 + dtz_mag
+        else:
+            oracle_exp = 0.0
+            oracle_cp = -30000 + dtz_mag
+        oracle_mate = p_mate
+        return oracle_cp, oracle_mate, oracle_exp, syz_wdl, syz_dtz, True
+
+    oracle_mate = p_mate
+    if p_mate is not None:
+        if p_mate > 0:
+            oracle_exp = 1.0
+            oracle_cp = 30000 - min(abs(p_mate) * 100, 20000)
+        else:
+            oracle_exp = 0.0
+            oracle_cp = -30000 + min(abs(p_mate) * 100, 20000)
+    else:
+        oracle_cp = int(p_cp) if p_cp is not None else 0
+        if p_wdl is not None:
+            oracle_exp = max(0.0, min(1.0, p_wdl[0] + 0.5 * p_wdl[1]))
+        else:
+            oracle_exp = expected_from_cp(oracle_cp)
+    return oracle_cp, oracle_mate, oracle_exp, None, None, False
+
+
 def label_one(rec: dict, sf_depth: int, probe_depth: int, multipv: int, max_candidates: int) -> dict:
     board = chess.Board(rec["fen"])
     mover_color = board.turn
@@ -132,71 +198,15 @@ def label_one(rec: dict, sf_depth: int, probe_depth: int, multipv: int, max_cand
         sf_depth_actual = int(info.get("depth", sf_depth))
         pv_uci = [m.uci() for m in pv[:12]]
 
-        b2 = board.copy(stack=False)
-        b2.push(move)
-        syz_wdl = None
-        syz_dtz = None
-
-        if b2.is_checkmate():
-            oracle_cp = 30000
-            oracle_mate = 1
-            oracle_exp = 1.0
-            syz_wdl = 2
-            syz_dtz = 0
+        oracle_cp, oracle_mate, oracle_exp, syz_wdl, syz_dtz, used_syz = score_candidate_move(
+            board, move, probe_depth
+        )
+        if used_syz:
             any_syzygy = True
-        elif b2.is_stalemate() or b2.is_insufficient_material() or b2.is_seventyfive_moves() or b2.is_fivefold_repetition():
-            oracle_cp = 0
-            oracle_mate = None
-            oracle_exp = 0.5
-            syz_wdl = 0
-            syz_dtz = 0
-            any_syzygy = True
-        else:
-            syz_wdl, syz_dtz = probe_syzygy(b2)
-            pinfo = _ENGINE.analyse(b2, chess.engine.Limit(depth=probe_depth))
-            if isinstance(pinfo, list):
-                pinfo = pinfo[0]
-            p_score = pinfo["score"].pov(mover_color)
-            p_cp, p_mate = score_to_cp_mate(p_score)
-            p_wdl = extract_wdl(pinfo, mover_color)
-
-            if syz_wdl is not None:
-                any_syzygy = True
-                dtz_mag = min(abs(syz_dtz) if syz_dtz is not None else 0, 500)
-                if syz_wdl == 2:
-                    oracle_exp = 1.0
-                    oracle_cp = 30000 - dtz_mag
-                elif syz_wdl == 1:
-                    oracle_exp = 0.75
-                    oracle_cp = 10000 - dtz_mag
-                elif syz_wdl == 0:
-                    oracle_exp = 0.5
-                    oracle_cp = 0
-                elif syz_wdl == -1:
-                    oracle_exp = 0.25
-                    oracle_cp = -10000 + dtz_mag
-                else:
-                    oracle_exp = 0.0
-                    oracle_cp = -30000 + dtz_mag
-                oracle_mate = p_mate
-            else:
-                oracle_mate = p_mate
-                if p_mate is not None:
-                    if p_mate > 0:
-                        oracle_exp = 1.0
-                        oracle_cp = 30000 - min(abs(p_mate) * 100, 20000)
-                    else:
-                        oracle_exp = 0.0
-                        oracle_cp = -30000 + min(abs(p_mate) * 100, 20000)
-                else:
-                    oracle_cp = int(p_cp) if p_cp is not None else 0
-                    if p_wdl is not None:
-                        oracle_exp = max(0.0, min(1.0, p_wdl[0] + 0.5 * p_wdl[1]))
-                    else:
-                        oracle_exp = expected_from_cp(oracle_cp)
 
         cands.append({
             "move_uci": move.uci(),
+            "in_sf": True,
             "sf_rank": sf_rank,
             "sf_cp": sf_cp,
             "sf_mate": sf_mate,
@@ -238,13 +248,19 @@ def process_shard(positions: list[dict], args) -> tuple[list[dict], list[str]]:
     errors: list[str] = []
     init_worker(args.syzygy_dir, args.sf_threads, args.sf_hash)
     try:
-        for rec in positions:
+        for idx, rec in enumerate(positions):
             try:
                 out = label_one(rec, args.sf_depth, args.probe_depth, args.multipv, args.max_candidates)
                 if "error" in out:
                     errors.append(out["error"])
                 else:
                     records.append(out)
+                if (idx + 1) % 25 == 0:
+                    print(
+                        f"oracle_label progress {idx + 1}/{len(positions)} labeled={len(records)} errors={len(errors)}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
             except Exception as exc:
                 errors.append(f"{rec.get('position_id')}: {exc}")
     finally:

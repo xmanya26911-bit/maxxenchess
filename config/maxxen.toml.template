@@ -51,6 +51,12 @@ w_lc0_endgame = 0.30
 syzygy_dir = "bench/syzygy"
 syzygy_pieces = 5
 
+[ranker]
+enabled = true
+model = "models/maxxen1.0.0.ranker"
+weight_ranker = 0.25
+confidence_fallback_threshold = 0.25
+
 [data]
 stage_dir = "stage"
 log_disagreements = true

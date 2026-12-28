@@ -1,5 +1,5 @@
 {
-  "id": "maxxenchess/lc0-cuda-build-test",
+  "id": "frmaxxen/lc0-cuda-build-test",
   "title": "Lc0 CUDA Build Test",
   "code_file": "lc0_cuda_build_test.py",
   "language": "python",

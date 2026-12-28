@@ -3,6 +3,8 @@
 #include "maxxen/config.hpp"
 #include "maxxen/fusion.hpp"
 #include "maxxen/logger.hpp"
+#include "maxxen/ranker.hpp"
+#include "maxxen/syzygy.hpp"
 #include "maxxen/time_manager.hpp"
 #include "maxxen/uci_engine.hpp"
 
@@ -71,6 +73,10 @@ private:
     std::unique_ptr<UciEngine> sf_;
     std::unique_ptr<UciEngine> lc0_;
     DisagreementLogger logger_;
+    RankerModel rankerModel_;
+    bool rankerLoaded_ = false;
+    SyzygyTablebase syzygy_;
+    bool syzygyLoaded_ = false;
     std::string engineLockHash_;
     bool initialized_ = false;
     mutable std::mutex stateMutex_;

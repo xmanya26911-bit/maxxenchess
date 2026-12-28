@@ -40,6 +40,7 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 - [M1 Level 1 Orchestrator Report](docs/M1_REPORT.md)
 - [M2 Level 2 Fusion Layer Report](docs/M2_REPORT.md)
 - [M3 Data Lake, Syzygy & Oracle Pipeline Report](docs/M3_REPORT.md)
+- [M4 Level 3 Ranker, Feature v2 & Syzygy Report](docs/M4_REPORT.md)
 - [Baseline Lockfile](config/baselines.lock)
 - [GitHub Repository](https://github.com/xmanya26911-bit/maxxenchess)
 
@@ -48,4 +49,8 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 ```powershell
 python D:\MAXXENCHESS\tests\test_m1_uci.py
 python D:\MAXXENCHESS\tests\test_m2_fusion.py
+python D:\MAXXENCHESS\tests\test_m3_pipeline.py
+python D:\MAXXENCHESS\tests\test_m4_ranker.py
+python D:\MAXXENCHESS\tests\test_ranker_parity.py --model D:\MAXXENCHESS\models\maxxen1.0.0.ranker --data D:\MAXXENCHESS\stage\labeled\oracle_q_seed1000_v2.jsonl.gz
+python D:\MAXXENCHESS\tests\test_m4_end_to_end.py
 ```

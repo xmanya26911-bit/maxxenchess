@@ -283,6 +283,7 @@ bool UciEngine::handshakeAndConfigure(std::string& err) {
         if (cfg_.hash_mb > 0) setOptionIfSupported("Hash", std::to_string(cfg_.hash_mb));
         if (cfg_.multipv > 0) setOptionIfSupported("MultiPV", std::to_string(cfg_.multipv));
         if (cfg_.move_overhead_ms >= 0) setOptionIfSupported("Move Overhead", std::to_string(cfg_.move_overhead_ms));
+        setOptionIfSupported("UCI_ShowWDL", "true");
         if (!cfg_.eval_file.empty()) setOptionIfSupported("EvalFile", cfg_.eval_file);
         if (!cfg_.syzygy_dir.empty()) {
             std::error_code ec;

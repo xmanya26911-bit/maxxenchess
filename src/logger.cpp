@@ -196,6 +196,15 @@ bool DisagreementLogger::logDecision(const FusionDecision& dec,
         writeNullableInt(oss, c.inSf && c.sfHasMate, c.sfMate);
         oss << ",\"sf19_depth\":";
         writeNullableInt(oss, c.inSf, c.sfDepth);
+        oss << ",\"sf19_wdl\":";
+        if (c.inSf && c.sfHasWdl) {
+            oss.setf(std::ios::fixed);
+            oss.precision(6);
+            oss << '[' << c.sfWdl[0] << ',' << c.sfWdl[1] << ',' << c.sfWdl[2] << ']';
+            oss.unsetf(std::ios::fixed);
+        } else {
+            oss << "null";
+        }
         oss << ",\"sf19_pv\":";
         if (c.inSf && !c.sfPv.empty()) writeStringArray(oss, c.sfPv);
         else oss << "null";
@@ -211,6 +220,12 @@ bool DisagreementLogger::logDecision(const FusionDecision& dec,
         } else {
             oss << "null";
         }
+        oss << ",\"lc0_cp\":";
+        writeNullableInt(oss, c.inLc0 && c.lc0HasCp, c.lc0Cp);
+        oss << ",\"lc0_mate\":";
+        writeNullableInt(oss, c.inLc0 && c.lc0HasMate, c.lc0Mate);
+        oss << ",\"lc0_depth\":";
+        writeNullableInt(oss, c.inLc0, c.lc0Depth);
         oss << ",\"lc0_wdl\":";
         if (c.inLc0 && c.lc0HasWdl) {
             oss.setf(std::ios::fixed);
@@ -222,14 +237,20 @@ bool DisagreementLogger::logDecision(const FusionDecision& dec,
         }
         oss << ",\"lc0_visits\":";
         writeNullableInt(oss, c.inLc0, c.lc0Visits);
-        oss << ",\"syzygy_wdl\":null,\"syzygy_dtz\":null";
+        oss << ",\"syzygy_wdl\":";
+        writeNullableInt(oss, c.syzHas, c.syzWdl);
+        oss << ",\"syzygy_dtz\":";
+        writeNullableInt(oss, c.syzHas, c.syzDtz);
         oss << ",\"tactical_flags\":";
         if (!c.tacticalFlags.empty()) writeStringArray(oss, c.tacticalFlags);
         else oss << "null";
         oss.setf(std::ios::fixed);
         oss.precision(6);
         oss << ",\"fused_score\":" << c.fusedScore;
+        oss << ",\"ranker_logit\":" << c.rankerLogit;
+        oss << ",\"ranker_prob\":" << c.rankerProb;
         oss.unsetf(std::ios::fixed);
+        oss << ",\"ranker_used\":" << (c.rankerUsed ? "true" : "false");
         oss << "}";
     }
 
@@ -237,6 +258,9 @@ bool DisagreementLogger::logDecision(const FusionDecision& dec,
         << ",\"chosen_move\":\"" << jsonEscape(dec.bestmove) << "\""
         << ",\"weight_sf\":" << dec.weightSf
         << ",\"weight_lc0\":" << dec.weightLc0
+        << ",\"ranker_weight\":" << dec.rankerWeight
+        << ",\"ranker_used\":" << (dec.rankerUsed ? "true" : "false")
+        << ",\"syzygy_used\":" << (dec.syzygyUsed ? "true" : "false")
         << ",\"merged_count\":" << dec.merged.size()
         << "}}\n";
 

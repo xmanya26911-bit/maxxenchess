@@ -164,6 +164,10 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.fusion.wLc0Tactical = 0.20;
     cfg.fusion.wSfEndgame = 0.70;
     cfg.fusion.wLc0Endgame = 0.30;
+    cfg.fusion.rankerEnabled = true;
+    cfg.fusion.rankerModelPath = resolvePath(home, "models/maxxen1.0.0.ranker");
+    cfg.fusion.rankerWeight = 0.25;
+    cfg.fusion.rankerConfidenceThreshold = 0.25;
     cfg.fusion.stageDir = resolvePath(home, "stage");
     cfg.fusion.logDisagreements = true;
     cfg.fusion.logAll = false;
@@ -219,6 +223,11 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["fusion.w_lc0_endgame"] = cfg.fusion.wLc0Endgame;
     kv["fusion.syzygy_dir"] = std::string("bench/syzygy");
     kv["fusion.syzygy_pieces"] = static_cast<long long>(5);
+
+    kv["ranker.enabled"] = cfg.fusion.rankerEnabled;
+    kv["ranker.model"] = std::string("models/maxxen1.0.0.ranker");
+    kv["ranker.weight_ranker"] = cfg.fusion.rankerWeight;
+    kv["ranker.confidence_fallback_threshold"] = cfg.fusion.rankerConfidenceThreshold;
 
     kv["data.stage_dir"] = std::string("stage");
     kv["data.log_disagreements"] = cfg.fusion.logDisagreements;
@@ -364,6 +373,15 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.syzygy_dir = resolveOptionalPath(home, syzDir);
     cfg.stockfish.syzygy_dir = cfg.syzygy_dir;
     cfg.stockfish.syzygy_pieces = cfg.syzygy_pieces;
+
+    // Ranker
+    getBool("ranker.enabled", cfg.fusion.rankerEnabled);
+    std::string rankerModel;
+    getString("ranker.model", rankerModel);
+    cfg.fusion.rankerModelPath = resolveOptionalPath(home, rankerModel);
+    getDouble("ranker.weight_ranker", cfg.fusion.rankerWeight);
+    getDouble("ranker.confidence_fallback_threshold", cfg.fusion.rankerConfidenceThreshold);
+    getDouble("ranker.confidence_threshold", cfg.fusion.rankerConfidenceThreshold);
 
     // Data
     std::string stageDir;
