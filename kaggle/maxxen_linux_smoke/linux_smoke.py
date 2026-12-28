@@ -163,11 +163,34 @@ def main():
         files = [str(x) for x in cc_extract.rglob("*") if x.is_file()][:80]
         res["extract_files"] = files
         raise RuntimeError(f"cutechess-cli not found in AppImage; files={files[:20]}")
-    lib_dirs = [str(p) for p in [cc_extract / "squashfs-root" / "usr" / "lib", cc_extract / "squashfs-root" / "lib"] if p.is_dir()]
+    lib_dirs = [p for p in [cc_extract / "squashfs-root" / "usr" / "lib", cc_extract / "squashfs-root" / "lib"] if p.is_dir()]
+    # Build a clean shared-library directory containing Qt/AppImage libs but NOT bundled libc/libstdc++/libgcc,
+    # so child engine processes inherit a compatible system runtime.
+    clean_libs = WORK / "cc_clean_libs"
+    if clean_libs.exists():
+        shutil.rmtree(clean_libs)
+    clean_libs.mkdir(parents=True)
+    forbidden_prefixes = ("libstdc++", "libgcc_s", "libc.so", "libm.so", "libpthread", "libdl.so", "librt.so", "ld-linux", "libresolv")
+    all_libs = []
+    for ld in lib_dirs:
+        for p in ld.rglob("*.so*"):
+            if p.is_file():
+                all_libs.append(p)
+    for p in all_libs:
+        if p.name.startswith(forbidden_prefixes):
+            continue
+        dest = clean_libs / p.name
+        if not dest.exists():
+            try:
+                os.symlink(str(p), str(dest))
+            except Exception:
+                shutil.copy2(p, dest)
+    res["cc_clean_lib_count"] = len(list(clean_libs.glob("*")))
+    res["cc_bundled_forbidden_libs"] = sorted({p.name for p in all_libs if p.name.startswith(forbidden_prefixes)})[:20]
     cc_wrapper = WORK / "cutechess-cli"
     cc_wrapper.write_text(
         "#!/bin/bash\n"
-        + "".join(f'export LD_LIBRARY_PATH="{d}:$LD_LIBRARY_PATH"\n' for d in lib_dirs)
+        + f'export LD_LIBRARY_PATH="{clean_libs}:$LD_LIBRARY_PATH"\n'
         + 'export QT_QPA_PLATFORM=offscreen\n'
         + f'exec "{cli}" "$@"\n',
         encoding="utf-8",
@@ -203,6 +226,7 @@ def main():
         "--sf-exe", str(sf_bin),
         "--base-config", str(repo / "config" / "maxxen.toml"),
         "--sf-threads", "2", "--sf-hash", "128",
+        "--debug",
     ]
     r, dt = run(cmd, timeout=600, env=env)
     res["match_sec"] = dt
@@ -212,6 +236,10 @@ def main():
     cc_log = repo / "bench" / "results" / "linux_smoke_sf" / "cutechess.log"
     if cc_log.is_file():
         res["cutechess_log_tail"] = cc_log.read_text(encoding="utf-8", errors="replace")[-4000:]
+    for err_name in ("maxxen_sf_stderr.log", "sf_stderr.log"):
+        ep = repo / "bench" / "results" / "linux_smoke_sf" / err_name
+        if ep.is_file():
+            res[err_name] = ep.read_text(encoding="utf-8", errors="replace")[-1500:]
     print("MATCH_RC", r.returncode, res["match_stdout_tail"], flush=True)
     print("CUTECHESS_LOG_TAIL", res.get("cutechess_log_tail", "")[-2000:], flush=True)
 

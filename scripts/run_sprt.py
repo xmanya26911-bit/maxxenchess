@@ -191,6 +191,7 @@ def main() -> int:
     ap.add_argument("--base-config", default=str(BASE_CONFIG))
     ap.add_argument("--syzygy-dir", default=None)
     ap.add_argument("--log-all", action="store_true")
+    ap.add_argument("--debug", action="store_true")
     ap.add_argument("--stage-lake", action="store_true")
     ap.add_argument("--lake-script", default=str(LAKE_SYNC))
     args = ap.parse_args()
@@ -239,8 +240,10 @@ def main() -> int:
         tmp_cfgs.append(cfg_a)
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
+            f"stderr={out_dir / 'maxxen_stderr.log'}",
             "arg=--config", f"arg={cfg_a}",
             "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
+            f"stderr={out_dir / 'sf_stderr.log'}",
             f"option.Threads={args.sf_threads}", f"option.Hash={args.sf_hash}",
         ]
     elif args.matchup == "maxxen_vs_lc0":
@@ -276,6 +279,7 @@ def main() -> int:
             eng_b.append(f"option.MultiPV={args.lc0_option_multipv}")
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
+            f"stderr={out_dir / 'maxxen_stderr.log'}",
             "arg=--config", f"arg={cfg_a}",
             *eng_b,
         ]
@@ -305,8 +309,10 @@ def main() -> int:
         tmp_cfgs += [cfg_a, cfg_b]
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenRanker",
+            f"stderr={out_dir / 'maxxen_ranker_stderr.log'}",
             "arg=--config", f"arg={cfg_a}",
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenNoRanker",
+            f"stderr={out_dir / 'maxxen_noranker_stderr.log'}",
             "arg=--config", f"arg={cfg_b}",
         ]
     else:
@@ -326,8 +332,10 @@ def main() -> int:
         tmp_cfgs.append(cfg_a)
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenSF",
+            f"stderr={out_dir / 'maxxen_sf_stderr.log'}",
             "arg=--config", f"arg={cfg_a}",
             "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
+            f"stderr={out_dir / 'sf_stderr.log'}",
             f"option.Threads={args.sf_threads}", f"option.Hash={args.sf_hash}",
         ]
 
@@ -345,6 +353,8 @@ def main() -> int:
         "-sprt", f"elo0={args.elo0}", f"elo1={args.elo1}", f"alpha={args.alpha}", f"beta={args.beta}",
         "-pgnout", str(pgn),
     ]
+    if args.debug:
+        cmd.append("-debug")
 
     t0 = time.time()
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=72000)
