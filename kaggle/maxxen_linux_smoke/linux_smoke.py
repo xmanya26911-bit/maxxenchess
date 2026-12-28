@@ -307,7 +307,12 @@ def main():
     print("MATCH_RC", r.returncode, res["match_stdout_tail"], flush=True)
     print("CUTECHESS_LOG_TAIL", res.get("cutechess_log_tail", "")[-2000:], flush=True)
 
-    res["success"] = bool(res.get("maxxen_uciok") and res.get("sf_uciok") and r.returncode == 0)
+    res["success"] = bool(
+        res.get("maxxen_uciok")
+        and res.get("sf_uciok")
+        and res.get("preflight", {}).get("readyok")
+        and r.returncode == 0
+    )
     (OUT_DIR / "linux_smoke_result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
     print("LINUX_SMOKE_OK" if res["success"] else "LINUX_SMOKE_FAILED", flush=True)
 

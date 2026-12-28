@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -469,6 +470,10 @@ private:
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifndef _WIN32
+    // Ignore SIGPIPE so a dead child engine pipe yields write errors instead of process termination.
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
 

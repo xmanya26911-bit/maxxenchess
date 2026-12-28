@@ -63,6 +63,7 @@ def make_config(
     stage_rel: str,
     base_config: Path = BASE_CONFIG,
     fusion_mode: str | None = None,
+    lc0_enabled: bool | None = None,
     ranker_enabled: bool | None = None,
     ranker_weight: float | None = None,
     ranker_threshold: float | None = None,
@@ -82,6 +83,10 @@ def make_config(
         txt = set_section_key(txt, "data", "log_all", "true")
     if fusion_mode is not None:
         txt = set_section_key(txt, "fusion", "mode", json.dumps(fusion_mode))
+    if lc0_enabled is None and fusion_mode == "stockfish_only":
+        lc0_enabled = False
+    if lc0_enabled is not None:
+        txt = set_section_key(txt, "engines.lc0", "enabled", "true" if lc0_enabled else "false")
     if ranker_enabled is not None:
         txt = set_section_key(txt, "ranker", "enabled", "true" if ranker_enabled else "false")
     if ranker_weight is not None:

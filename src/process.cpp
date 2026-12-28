@@ -325,19 +325,33 @@ bool Process::start(const std::string& exePath,
         shutdown(200);
     }
 
+    // Writing to a child that exited must return EPIPE rather than killing this process.
+    std::signal(SIGPIPE, SIG_IGN);
+
+    // Prepare argv before fork() so the child uses only async-signal-safe calls.
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 2);
+    argv.push_back(const_cast<char*>(exePath.c_str()));
+    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+
     int inPipe[2] = {-1, -1};
     int outPipe[2] = {-1, -1};
     int errPipe[2] = {-1, -1};
-    if (::pipe(inPipe) != 0 || ::pipe(outPipe) != 0 || ::pipe(errPipe) != 0) {
+    int execPipe[2] = {-1, -1};
+    if (::pipe(inPipe) != 0 || ::pipe(outPipe) != 0 ||
+        ::pipe(errPipe) != 0 || ::pipe(execPipe) != 0) {
         err = "pipe() failed: " + std::string(std::strerror(errno));
         if (inPipe[0] >= 0) { ::close(inPipe[0]); ::close(inPipe[1]); }
         if (outPipe[0] >= 0) { ::close(outPipe[0]); ::close(outPipe[1]); }
         if (errPipe[0] >= 0) { ::close(errPipe[0]); ::close(errPipe[1]); }
+        if (execPipe[0] >= 0) { ::close(execPipe[0]); ::close(execPipe[1]); }
         return false;
     }
     setCloExec(inPipe[1]);
     setCloExec(outPipe[0]);
     setCloExec(errPipe[0]);
+    setCloExec(execPipe[1]);
 
     pid_t pid = ::fork();
     if (pid < 0) {
@@ -345,32 +359,78 @@ bool Process::start(const std::string& exePath,
         ::close(inPipe[0]); ::close(inPipe[1]);
         ::close(outPipe[0]); ::close(outPipe[1]);
         ::close(errPipe[0]); ::close(errPipe[1]);
+        ::close(execPipe[0]); ::close(execPipe[1]);
         return false;
     }
     if (pid == 0) {
-        ::dup2(inPipe[0], STDIN_FILENO);
-        ::dup2(outPipe[1], STDOUT_FILENO);
-        ::dup2(errPipe[1], STDERR_FILENO);
-        ::close(inPipe[0]); ::close(inPipe[1]);
-        ::close(outPipe[0]); ::close(outPipe[1]);
-        ::close(errPipe[0]); ::close(errPipe[1]);
+        ::close(execPipe[0]);
+        auto keepStd = [](int fd, int target) -> bool {
+            if (fd == target) {
+                int flags = fcntl(fd, F_GETFD, 0);
+                if (flags >= 0) fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC);
+                return true;
+            }
+            return ::dup2(fd, target) >= 0;
+        };
+        if (!keepStd(inPipe[0], STDIN_FILENO) ||
+            !keepStd(outPipe[1], STDOUT_FILENO) ||
+            !keepStd(errPipe[1], STDERR_FILENO)) {
+            int childErr = errno ? errno : EIO;
+            ssize_t ignored = ::write(execPipe[1], &childErr, sizeof(childErr));
+            (void)ignored;
+            ::_exit(127);
+        }
+        auto closeOther = [](int fd) {
+            if (fd > 2) ::close(fd);
+        };
+        closeOther(inPipe[0]);
+        closeOther(inPipe[1]);
+        closeOther(outPipe[0]);
+        closeOther(outPipe[1]);
+        closeOther(errPipe[0]);
+        closeOther(errPipe[1]);
         if (!workDir.empty()) {
             if (::chdir(workDir.c_str()) != 0) {
                 // Best effort: continue from current working directory.
             }
         }
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 2);
-        argv.push_back(const_cast<char*>(exePath.c_str()));
-        for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
-        argv.push_back(nullptr);
         ::execvp(exePath.c_str(), argv.data());
+        int childErr = errno ? errno : ENOEXEC;
+        ssize_t ignored = ::write(execPipe[1], &childErr, sizeof(childErr));
+        (void)ignored;
         ::_exit(127);
     }
 
+    ::close(execPipe[1]);
     ::close(inPipe[0]);
     ::close(outPipe[1]);
     ::close(errPipe[1]);
+
+    // execPipe[1] is FD_CLOEXEC: EOF means exec succeeded; data means exec failed.
+    int childErrno = 0;
+    size_t got = 0;
+    while (got < sizeof(childErrno)) {
+        ssize_t en = ::read(execPipe[0],
+                            reinterpret_cast<char*>(&childErrno) + got,
+                            sizeof(childErrno) - got);
+        if (en < 0) {
+            if (errno == EINTR) continue;
+            if (got == 0) childErrno = errno;
+            break;
+        }
+        if (en == 0) break;
+        got += static_cast<size_t>(en);
+    }
+    ::close(execPipe[0]);
+    if (got != 0) {
+        err = "exec failed for " + exePath + ": " + std::string(std::strerror(childErrno));
+        ::close(inPipe[1]);
+        ::close(outPipe[0]);
+        ::close(errPipe[0]);
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        return false;
+    }
 
     stdinFd_ = inPipe[1];
     stdoutFd_ = outPipe[0];
