@@ -17,6 +17,8 @@ REPO_URL = "https://github.com/xmanya26911-bit/maxxenchess.git"
 MAXXEN_REF = os.environ.get("MAXXEN_REF", "main")
 SF_URL = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz"
 SF_SHA256 = "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f"
+NNUE_URL = "https://media.githubusercontent.com/media/official-stockfish/networks/master/nn-1a298aa575a0.nnue"
+NNUE_SHA256 = "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
 CC_URL = "https://github.com/cutechess/cutechess/releases/download/v1.5.1/Cute_Chess-1.5.1-x86_64.AppImage"
 ASSETS_DIR = Path("/kaggle/input/maxxen-assets")
 OUT_DIR = Path("/kaggle/working")
@@ -130,12 +132,20 @@ def main():
     sf_bin.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(sf_cands[0], sf_bin)
     sf_bin.chmod(sf_bin.stat().st_mode | stat.S_IEXEC)
-    p = subprocess.Popen([str(sf_bin)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    nnue_path = sf_bin.parent / "nn-1a298aa575a0.nnue"
+    download(NNUE_URL, nnue_path, timeout=900)
+    nnue_sha = sha256(nnue_path)
+    res["nnue_sha256"] = nnue_sha
+    if nnue_sha != NNUE_SHA256:
+        raise RuntimeError(f"NNUE sha mismatch {nnue_sha}")
+    p = subprocess.Popen([str(sf_bin)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, cwd=str(sf_bin.parent))
     p.stdin.write("uci\nisready\ngo depth 8\nquit\n")
     p.stdin.flush()
     out, err = p.communicate(timeout=30)
     res["sf_uciok"] = "uciok" in out and "bestmove " in out
-    print("SF_UCIOK", res["sf_uciok"], [l for l in out.splitlines() if l.startswith("bestmove")], "ERR", err[-300:], flush=True)
+    res["sf_depth8_bestmove"] = [l for l in out.splitlines() if l.startswith("bestmove")]
+    print("SF_UCIOK", res["sf_uciok"], res["sf_depth8_bestmove"], "ERR", err[-300:], flush=True)
 
     # 4. CuteChess AppImage
     cc_img = WORK / "cutechess.AppImage"
@@ -199,7 +209,11 @@ def main():
     res["match_rc"] = r.returncode
     res["match_stdout_tail"] = (r.stdout or "")[-2000:]
     res["match_stderr_tail"] = (r.stderr or "")[-1000:]
+    cc_log = repo / "bench" / "results" / "linux_smoke_sf" / "cutechess.log"
+    if cc_log.is_file():
+        res["cutechess_log_tail"] = cc_log.read_text(encoding="utf-8", errors="replace")[-4000:]
     print("MATCH_RC", r.returncode, res["match_stdout_tail"], flush=True)
+    print("CUTECHESS_LOG_TAIL", res.get("cutechess_log_tail", "")[-2000:], flush=True)
 
     res["success"] = bool(res.get("maxxen_uciok") and res.get("sf_uciok") and r.returncode == 0)
     (OUT_DIR / "linux_smoke_result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
