@@ -75,5 +75,5 @@ Synced with verified SHA-256 manifests (all read-back verified):
 
 ## 5. Git Status
 
-- Local git initialized on `main` with M0 commit.
-- GitHub remote pending: repo name/visibility and authentication confirmation (no `gh` CLI or `GITHUB_TOKEN` in shell; GitHub MCP `get_me` returned an argument serialization error).
+- Local git initialized on `main`; M0 commit `066bc63` pushed to public GitHub repository `https://github.com/xmanya26911-bit/maxxenchess` (initial empty-repo commit `d53f54e` preserved as parent).
+- GitHub, Kaggle (`maxxenchess`), Hugging Face (`maxxenai`, token `MAXXENSTORAGETOKENS`), and HF S3 endpoint (`https://maxxenai.s3.hf.co`, buckets `STORAGE`, `database`) verified operational. Tokens stored outside the repo (`~/.maxxen_secrets`, `~/.kaggle`, `~/.cache/huggingface`), never committed.

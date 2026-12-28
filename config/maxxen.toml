@@ -1,0 +1,34 @@
+# MAXXEN 1.0.0 local execution config (D:\MAXXENCHESS)
+# Relative paths resolve against MAXXEN_HOME.
+
+[identity]
+name = "MAXXEN 1.0.0"
+version = "1.0.0"
+
+[engine]
+primary = "stockfish"
+move_overhead_ms = 30
+log_level = "error"
+
+[engines.stockfish]
+enabled = true
+path = "engines/stockfish-19/stockfish.exe"
+args = []
+threads = 4
+hash_mb = 512
+multipv = 5
+move_overhead_ms = 30
+ready_timeout_ms = 30000
+search_grace_ms = 1000
+eval_file = ""
+
+[engines.lc0]
+enabled = true
+path = "engines/lc0/onnx-dml/lc0.exe"
+args = ["--backend=onnx-cpu"]
+weights = "engines/lc0/t1-256x10-distilled-swa-2432500.pb.gz"
+threads = 2
+multipv = 3
+minibatch_size = 1
+ready_timeout_ms = 120000
+search_grace_ms = 8000
