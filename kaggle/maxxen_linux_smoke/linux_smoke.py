@@ -212,6 +212,70 @@ def main():
         res["cutechess_stderr"] = (r.stderr or "")[-1000:]
         raise RuntimeError("cutechess-cli failed to run")
 
+    # 4b. Preflight maxxen with generated config (uci + isready with timeout)
+    sys.path.insert(0, str(repo / "scripts"))
+    import run_sprt  # type: ignore
+    pre_cfg = repo / "bench" / "results" / "_preflight" / "maxxen_sf.toml"
+    run_sprt.make_config(
+        pre_cfg, "bench/results/_preflight/stage_a",
+        base_config=repo / "config" / "maxxen.toml",
+        fusion_mode="stockfish_only", sf_threads=2, sf_hash=128,
+        sf_path=str(sf_bin),
+        lc0_path=str(repo / "engines" / "lc0" / "onnx-dml" / "lc0.exe"),
+        lc0_args=["--backend=onnx-cpu", "--weights=" + str(repo / "engines" / "lc0" / "t1-256x10-distilled-swa-2432500.pb.gz")],
+    )
+    env_pre = os.environ.copy()
+    env_pre["MAXXEN_HOME"] = str(repo)
+    t_pre = time.time()
+    p = subprocess.Popen([str(maxxen_bin), "--config", str(pre_cfg)],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=env_pre)
+    prefore_lines = []
+    import threading, queue
+    pq: queue.Queue[str] = queue.Queue()
+    perr: list[str] = []
+    threading.Thread(target=lambda: [pq.put(l.rstrip()) for l in p.stdout] or pq.put("__EOF__"), daemon=True).start()
+    threading.Thread(target=lambda: [perr.append(l.rstrip()) for l in p.stderr], daemon=True).start()
+    def psend(s):
+        p.stdin.write(s + "\n"); p.stdin.flush()
+    def pwait(pred, tout):
+        deadline = time.time() + tout
+        got = []
+        while time.time() < deadline:
+            try:
+                l = pq.get(timeout=0.1)
+            except queue.Empty:
+                if p.poll() is not None:
+                    break
+                continue
+            if l == "__EOF__":
+                break
+            got.append(l)
+            if pred(l):
+                return True, got
+        return False, got
+    try:
+        psend("uci")
+        ok1, got1 = pwait(lambda l: l == "uciok", 10)
+        t_uci = round(time.time() - t_pre, 2)
+        t_pre2 = time.time()
+        psend("isready")
+        ok2, got2 = pwait(lambda l: l == "readyok", 15)
+        t_ready = round(time.time() - t_pre2, 2)
+        prefore_lines = got2
+        res["preflight"] = {"uciok": ok1, "uci_sec": t_uci, "readyok": ok2, "ready_sec": t_ready,
+                            "poll": p.poll(), "stdout_tail": got2[-10:], "stderr_tail": perr[-20:]}
+    finally:
+        try:
+            psend("quit")
+        except Exception:
+            pass
+        try:
+            p.wait(timeout=3)
+        except Exception:
+            p.kill()
+    print("PREFLIGHT", json.dumps(res.get("preflight", {})), flush=True)
+
     # 5. Run 2-game SF-only match via run_sprt
     env = os.environ.copy()
     env["MAXXEN_HOME"] = str(repo)
