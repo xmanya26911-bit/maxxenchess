@@ -22,8 +22,8 @@ BT4_SHA256 = "e6ada9d6c4a769bfab3aa0848d82caeb809aa45f83e6c605fc58a31d21bdd618"
 ORT_URL_CUDA12 = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-gpu_cuda12-1.32.0.tgz"
 ORT_URL_CUDA13 = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-gpu_cuda13-1.32.0.tgz"
 
-OUT_DIR = Path("/kaggle/working")
-WORK = Path("/tmp/maxxen_kaggle")
+OUT_DIR = Path(os.environ.get("MAXXEN_OUT_DIR", "/kaggle/working"))
+WORK = Path(os.environ.get("MAXXEN_WORK_DIR", "/tmp/maxxen_kaggle"))
 RESULT_PATH = OUT_DIR / "lc0_cuda_result.json"
 
 
@@ -209,7 +209,7 @@ def main():
         if not shutil.which(tool):
             raise RuntimeError(f"missing required tool: {tool}")
     if not shutil.which("meson"):
-        run(["pip", "install", "-q", "meson", "ninja"], timeout=600, check=True)
+        run([sys.executable, "-m", "pip", "install", "-q", "meson", "ninja"], timeout=600, check=True)
     result["meson_version"] = run(["meson", "--version"], timeout=30).stdout.strip()
     result["ninja_version"] = run(["ninja", "--version"], timeout=30).stdout.strip()
 
@@ -350,8 +350,8 @@ if __name__ == "__main__":
     except Exception as exc:
         err = {"success": False, "unhandled_exception": repr(exc)}
         try:
-            if RESULT_PATH.parent.exists():
-                RESULT_PATH.write_text(json.dumps(err, indent=2), encoding="utf-8")
+            RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
+            RESULT_PATH.write_text(json.dumps(err, indent=2), encoding="utf-8")
         except Exception:
             pass
         print("LC0_CUDA_TEST_FAILED", repr(exc), flush=True)
