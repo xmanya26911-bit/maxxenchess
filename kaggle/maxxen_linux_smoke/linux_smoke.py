@@ -80,13 +80,18 @@ def main():
     rev, _ = run(["git", "-C", str(repo), "rev-parse", "HEAD"], timeout=30, check=True)
     res["repo_commit"] = rev.stdout.strip()
 
-    # copy assets from Kaggle dataset
+    # copy assets from Kaggle dataset (search mounted /kaggle/input recursively)
     (repo / "models").mkdir(parents=True, exist_ok=True)
     (repo / "bench" / "books").mkdir(parents=True, exist_ok=True)
+    input_root = Path("/kaggle/input")
+    mounted = sorted(str(p) for p in input_root.rglob("*")) if input_root.is_dir() else []
+    res["kaggle_input_files"] = mounted[:60]
+    print("KAGGLE_INPUT_FILES", res["kaggle_input_files"], flush=True)
     for fname in ("maxxen1.0.0.ranker", "uho_200.epd"):
-        src = ASSETS_DIR / fname
+        matches = list(input_root.rglob(fname)) if input_root.is_dir() else []
+        src = matches[0] if matches else (ASSETS_DIR / fname)
         if not src.is_file():
-            raise RuntimeError(f"missing asset {src}; contents={list(ASSETS_DIR.glob('*'))}")
+            raise RuntimeError(f"missing asset {fname}; mounted={mounted[:30]}")
         dst = (repo / "models" / fname) if fname.endswith(".ranker") else (repo / "bench" / "books" / fname)
         shutil.copy2(src, dst)
     res["ranker_sha256"] = sha256(repo / "models" / "maxxen1.0.0.ranker")

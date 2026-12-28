@@ -310,9 +310,23 @@ def main() -> int:
             "arg=--config", f"arg={cfg_b}",
         ]
     else:
+        cfg_a = out_dir / "maxxen_sf.toml"
+        make_config(
+            cfg_a, f"bench/results/{args.name}/stage_a",
+            base_config=base_config,
+            fusion_mode="stockfish_only",
+            ranker_enabled=args.ranker_enabled,
+            ranker_weight=args.ranker_weight,
+            ranker_threshold=args.ranker_threshold,
+            ranker_model=args.ranker_model,
+            sf_threads=args.sf_threads, sf_hash=args.sf_hash,
+            sf_path=str(sf_exe), lc0_path=str(lc0_exe), lc0_args=cfg_lc0_args,
+            syzygy_dir=args.syzygy_dir, log_all=args.log_all,
+        )
+        tmp_cfgs.append(cfg_a)
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenSF",
-            "option.FusionMode=stockfish_only",
+            "arg=--config", f"arg={cfg_a}",
             "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
             f"option.Threads={args.sf_threads}", f"option.Hash={args.sf_hash}",
         ]
