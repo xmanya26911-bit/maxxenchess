@@ -138,6 +138,125 @@ int main() {
     require(df.ok && df.weightSf == 1.0 && df.weightLc0 == 0.0, "missing lc0 weights wrong");
     require(df.bestmove == "e2e4", "missing lc0 fallback should pick SF best");
 
+    // 4b. Configurable SF-dominant phase weights and weight normalization.
+    FusionConfig cfgsf = cfg;
+    cfgsf.wSfOpening = 0.70;
+    cfgsf.wLc0Opening = 0.30;
+    FusionDecision dsfsf = fuseCandidates(startPos, sf, lc, cfgsf);
+    require(dsfsf.ok && dsfsf.bestmove == "e2e4",
+            "SF-dominant opening weights should pick e2e4, got " + dsfsf.bestmove);
+    require(std::abs(dsfsf.weightSf - 0.70) < 1e-9 && std::abs(dsfsf.weightLc0 - 0.30) < 1e-9,
+            "SF-dominant opening weights wrong");
+    FusionConfig cfgnorm = cfg;
+    cfgnorm.wSfOpening = 0.55;
+    cfgnorm.wLc0Opening = 0.40;
+    FusionDecision dnorm = fuseCandidates(startPos, sf, lc, cfgnorm);
+    require(std::abs(dnorm.weightSf + dnorm.weightLc0 - 1.0) < 1e-9,
+            "phase weights not normalized to 1.0");
+
+    // 4c. Optional SF WDL scale alignment clears false eval_gap disagreement.
+    SearchResult sfWdl = sf;
+    sfWdl.candidates[0].hasWdl = true;
+    sfWdl.candidates[0].wdlWin = 0.401;
+    sfWdl.candidates[0].wdlDraw = 0.599;
+    sfWdl.candidates[0].wdlLoss = 0.0;
+    sfWdl.candidates[1].hasWdl = true;
+    sfWdl.candidates[1].wdlWin = 0.30;
+    sfWdl.candidates[1].wdlDraw = 0.65;
+    sfWdl.candidates[1].wdlLoss = 0.05;
+    SearchResult lcGap = lc;
+    lcGap.candidates[0].wdlWin = 0.477;
+    lcGap.candidates[0].wdlDraw = 0.44;
+    lcGap.candidates[0].wdlLoss = 0.083;
+    lcGap.candidates[1].wdlWin = 0.28;
+    lcGap.candidates[1].wdlDraw = 0.56;
+    lcGap.candidates[1].wdlLoss = 0.16;
+    FusionDecision dgapOld = fuseCandidates(startPos, sfWdl, lcGap, cfg);
+    require(dgapOld.disagreementReason.find("eval_gap") != std::string::npos,
+            "expected eval_gap under cp-logistic SF vs WDL Lc0, got " + dgapOld.disagreementReason);
+    FusionConfig cfgWdl = cfg;
+    cfgWdl.useSfWdl = true;
+    FusionDecision dgapNew = fuseCandidates(startPos, sfWdl, lcGap, cfgWdl);
+    require(dgapNew.disagreementReason.find("eval_gap") == std::string::npos,
+            "expected eval_gap cleared with SF WDL alignment, got " + dgapNew.disagreementReason);
+
+    // 4d. Optional Lc0 cp+logistic scale clears false eval_gap vs SF cp.
+    SearchResult sfCp90 = sf;
+    sfCp90.candidates[0] = mkCand("e2e4", 1, true, 90);
+    sfCp90.candidates[1] = mkCand("d2d4", 2, true, 80);
+    SearchResult lcCp63 = lc;
+    lcCp63.bestmove = "e2e4";
+    EngineCandidate lc1c = mkCand("e2e4", 1, true, 63);
+    lc1c.hasWdl = true;
+    lc1c.wdlWin = 0.477;
+    lc1c.wdlDraw = 0.44;
+    lc1c.wdlLoss = 0.083;
+    EngineCandidate lc2c = mkCand("d2d4", 2, true, 40);
+    lc2c.hasWdl = true;
+    lc2c.wdlWin = 0.324;
+    lc2c.wdlDraw = 0.541;
+    lc2c.wdlLoss = 0.135;
+    lcCp63.candidates = {lc1c, lc2c};
+    FusionDecision dcpOld = fuseCandidates(startPos, sfCp90, lcCp63, cfg);
+    require(dcpOld.disagreement && dcpOld.disagreementReason.find("eval_gap") != std::string::npos,
+            "expected eval_gap for SF cp90 vs Lc0 WDL 0.697, got " + dcpOld.disagreementReason);
+    FusionConfig cfgLcCp = cfg;
+    cfgLcCp.useLc0Cp = true;
+    FusionDecision dcpNew = fuseCandidates(startPos, sfCp90, lcCp63, cfgLcCp);
+    require(!dcpNew.disagreement,
+            "expected eval_gap cleared with use_lc0_cp=true, got " + dcpNew.disagreementReason);
+
+    // 4e. Configurable missing_penalty and relative missing-candidate clamp.
+    SearchResult sfMiss;
+    sfMiss.ok = true;
+    sfMiss.bestmove = "e2e4";
+    sfMiss.candidates = {
+        mkCand("e2e4", 1, true, 90),
+        mkCand("d2d4", 2, true, 80),
+        mkCand("g1f3", 3, true, 32),
+    };
+    SearchResult lcMiss;
+    lcMiss.ok = true;
+    lcMiss.bestmove = "e2e4";
+    EngineCandidate ml1 = mkCand("e2e4", 1, true, 63);
+    ml1.hasWdl = true;
+    ml1.wdlWin = 0.477;
+    ml1.wdlDraw = 0.44;
+    ml1.wdlLoss = 0.083;
+    EngineCandidate ml2 = mkCand("d2d4", 2, true, 27);
+    ml2.hasWdl = true;
+    ml2.wdlWin = 0.324;
+    ml2.wdlDraw = 0.541;
+    ml2.wdlLoss = 0.135;
+    EngineCandidate ml3 = mkCand("b1c3", 3, true, 13);
+    ml3.hasWdl = true;
+    ml3.wdlWin = 0.253;
+    ml3.wdlDraw = 0.59;
+    ml3.wdlLoss = 0.157;
+    lcMiss.candidates = {ml1, ml2, ml3};
+    auto findCand = [](const FusionDecision& d, const std::string& mv) -> const FusedCandidate* {
+        for (const auto& c : d.merged) {
+            if (c.move == mv) return &c;
+        }
+        return nullptr;
+    };
+    FusionDecision dmissBase = fuseCandidates(startPos, sfMiss, lcMiss, cfg);
+    const FusedCandidate* g1Base = findCand(dmissBase, "g1f3");
+    require(g1Base != nullptr && std::abs(g1Base->lc0Score - 0.617) < 1e-6,
+            "expected flat missing Lc0 score 0.617 for g1f3");
+    FusionConfig cfgMissClamp = cfg;
+    cfgMissClamp.missingPenaltyClamp = true;
+    FusionDecision dmissClamp = fuseCandidates(startPos, sfMiss, lcMiss, cfgMissClamp);
+    const FusedCandidate* g1Clamp = findCand(dmissClamp, "g1f3");
+    require(g1Clamp != nullptr && std::abs(g1Clamp->lc0Score - 0.548) < 1e-6,
+            "expected clamped missing Lc0 score 0.548 for g1f3");
+    FusionConfig cfgMissBig = cfg;
+    cfgMissBig.missingPenalty = 0.20;
+    FusionDecision dmissBig = fuseCandidates(startPos, sfMiss, lcMiss, cfgMissBig);
+    const FusedCandidate* g1Big = findCand(dmissBig, "g1f3");
+    require(g1Big != nullptr && std::abs(g1Big->lc0Score - 0.497) < 1e-6,
+            "expected missing_penalty=0.20 score 0.497 for g1f3");
+
     std::cout << "FUSION_UNIT_TESTS_PASS" << std::endl;
 
     // 5. Level 3 ranker integration (if trained model file exists).

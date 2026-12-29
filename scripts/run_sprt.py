@@ -18,10 +18,55 @@ MAXXEN_EXE = HOME / "build" / "maxxen-1.0.0.exe"
 SF_EXE = HOME / "engines" / "stockfish-19" / "stockfish.exe"
 LC0_EXE = HOME / "engines" / "lc0" / "onnx-dml" / "lc0.exe"
 BASE_CONFIG = HOME / "config" / "maxxen.toml"
+GPU_CONFIG = HOME / "config" / "maxxen_gpu.toml"
 DEFAULT_BOOK = HOME / "bench" / "books" / "UHO_Lichess_4852_v1.epd"
 DEV_BOOK = HOME / "bench" / "books" / "dev_16.epd"
 UHO200_BOOK = HOME / "bench" / "books" / "uho_200.epd"
 LAKE_SYNC = HOME / "scripts" / "lake_sync.py"
+DEFAULT_LC0_WEIGHTS = HOME / "engines" / "lc0" / "t1-256x10-distilled-swa-2432500.pb.gz"
+
+SUMMARY_SECTIONS = {"engine", "engines.stockfish", "engines.lc0", "fusion", "ranker"}
+SUMMARY_KEYS = {
+    ("engine", "primary"),
+    ("engine", "move_overhead_ms"),
+    ("engines.stockfish", "enabled"),
+    ("engines.stockfish", "threads"),
+    ("engines.stockfish", "hash_mb"),
+    ("engines.stockfish", "multipv"),
+    ("engines.stockfish", "move_overhead_ms"),
+    ("engines.stockfish", "search_grace_ms"),
+    ("engines.lc0", "enabled"),
+    ("engines.lc0", "args"),
+    ("engines.lc0", "weights"),
+    ("engines.lc0", "threads"),
+    ("engines.lc0", "multipv"),
+    ("engines.lc0", "minibatch_size"),
+    ("engines.lc0", "ready_timeout_ms"),
+    ("engines.lc0", "search_grace_ms"),
+    ("fusion", "mode"),
+    ("fusion", "disagreement_eval_gap_cp"),
+    ("fusion", "consensus_early_stop"),
+    ("fusion", "use_sf_wdl"),
+    ("fusion", "use_lc0_cp"),
+    ("fusion", "missing_penalty"),
+    ("fusion", "missing_penalty_clamp"),
+    ("fusion", "tactical_margin_cp"),
+    ("fusion", "tactical_floor_cp"),
+    ("fusion", "w_sf_opening"),
+    ("fusion", "w_lc0_opening"),
+    ("fusion", "w_sf_middlegame"),
+    ("fusion", "w_lc0_middlegame"),
+    ("fusion", "w_sf_tactical"),
+    ("fusion", "w_lc0_tactical"),
+    ("fusion", "w_sf_endgame"),
+    ("fusion", "w_lc0_endgame"),
+    ("fusion", "syzygy_dir"),
+    ("fusion", "syzygy_pieces"),
+    ("ranker", "enabled"),
+    ("ranker", "model"),
+    ("ranker", "weight_ranker"),
+    ("ranker", "confidence_fallback_threshold"),
+}
 
 
 def toml_array(items: list[str]) -> str:
@@ -31,24 +76,20 @@ def toml_array(items: list[str]) -> str:
 def set_section_key(txt: str, section: str, key: str, literal: str) -> str:
     """Set key = literal inside [section], appending the key if missing."""
     lines = txt.splitlines()
-    sec = ""
-    sec_start = -1
     sec_end = len(lines)
+    found_sec = False
     for i, line in enumerate(lines):
         s = line.strip()
         if s.startswith("[") and s.endswith("]"):
-            if sec == section and sec_start >= 0:
+            if found_sec:
                 sec_end = i
                 break
-            sec = s[1:-1]
-            if sec == section:
-                sec_start = i
-        elif sec == section and re.match(rf"^\s*{re.escape(key)}\s*=", line):
+            if s[1:-1] == section:
+                found_sec = True
+        elif found_sec and re.match(rf"^\s*{re.escape(key)}\s*=", line):
             lines[i] = f"{key} = {literal}"
             return "\n".join(lines) + "\n"
-    if sec == section:
-        sec_end = len(lines)
-    if sec_start >= 0:
+    if found_sec:
         lines.insert(sec_end, f"{key} = {literal}")
     else:
         if lines and lines[-1].strip():
@@ -56,6 +97,82 @@ def set_section_key(txt: str, section: str, key: str, literal: str) -> str:
         lines.append(f"[{section}]")
         lines.append(f"{key} = {literal}")
     return "\n".join(lines) + "\n"
+
+
+def _strip_comment(line: str) -> str:
+    in_quote = False
+    escaped = False
+    for i, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_quote:
+            escaped = True
+        elif ch == '"':
+            in_quote = not in_quote
+        elif ch == "#" and not in_quote:
+            return line[:i]
+    return line
+
+
+def parse_toml_kv(txt: str) -> dict[tuple[str, str], str]:
+    """Parse simple TOML-lite text into {(section, key): raw_value_literal}."""
+    out: dict[tuple[str, str], str] = {}
+    section = ""
+    for raw in txt.splitlines():
+        line = _strip_comment(raw).strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if "=" in line:
+            key, val = line.split("=", 1)
+            out[(section, key.strip())] = val.strip()
+    return out
+
+
+def merge_toml_text(base_txt: str, overlays: list[str]) -> str:
+    """Overlay section.key assignments from TOML-lite strings onto base_txt."""
+    txt = base_txt
+    for ov in overlays:
+        kv = parse_toml_kv(ov)
+        for (section, key), literal in kv.items():
+            if section:
+                txt = set_section_key(txt, section, key, literal)
+    return txt
+
+
+def read_toml_literal(txt: str, section: str, key: str, default: str | None = None) -> str | None:
+    kv = parse_toml_kv(txt)
+    return kv.get((section, key), default)
+
+
+def effective_config_summary(cfg_path: Path) -> dict[str, dict[str, str]]:
+    if not cfg_path.is_file():
+        return {}
+    kv = parse_toml_kv(cfg_path.read_text(encoding="utf-8"))
+    out: dict[str, dict[str, str]] = {}
+    for (section, key), val in kv.items():
+        if section not in SUMMARY_SECTIONS:
+            continue
+        if (section, key) not in SUMMARY_KEYS:
+            continue
+        out.setdefault(section, {})[key] = val
+    return out
+
+
+def resolve_home_path(raw: str) -> str:
+    if not raw:
+        return ""
+    expanded = raw.replace("${MAXXEN_HOME}", str(HOME))
+    p = Path(expanded)
+    if not p.is_absolute():
+        p = HOME / p
+    try:
+        return str(p.resolve(strict=False))
+    except Exception:
+        return str(p)
 
 
 def make_config(
@@ -76,8 +193,22 @@ def make_config(
     lc0_weights: str | None = None,
     syzygy_dir: str | None = None,
     log_all: bool = False,
+    sf_multipv: int | None = None,
+    lc0_multipv: int | None = None,
+    lc0_threads: int | None = None,
+    lc0_minibatch: int | None = None,
+    merge_configs: list[Path] | None = None,
+    overrides: dict[str, str] | None = None,
 ) -> None:
     txt = base_config.read_text(encoding="utf-8")
+    if merge_configs:
+        txt = merge_toml_text(txt, [Path(p).read_text(encoding="utf-8") for p in merge_configs])
+    if overrides:
+        for full_key, literal in overrides.items():
+            if "." not in full_key:
+                raise ValueError(f"override key must be section.key: {full_key}")
+            section, key = full_key.rsplit(".", 1)
+            txt = set_section_key(txt, section, key, literal)
     txt = set_section_key(txt, "data", "stage_dir", json.dumps(stage_rel))
     if log_all:
         txt = set_section_key(txt, "data", "log_all", "true")
@@ -99,6 +230,8 @@ def make_config(
         txt = set_section_key(txt, "engines.stockfish", "threads", str(sf_threads))
     if sf_hash is not None:
         txt = set_section_key(txt, "engines.stockfish", "hash_mb", str(sf_hash))
+    if sf_multipv is not None:
+        txt = set_section_key(txt, "engines.stockfish", "multipv", str(sf_multipv))
     if sf_path is not None:
         txt = set_section_key(txt, "engines.stockfish", "path", json.dumps(sf_path))
     if lc0_path is not None:
@@ -107,6 +240,12 @@ def make_config(
         txt = set_section_key(txt, "engines.lc0", "args", toml_array(lc0_args))
     if lc0_weights is not None:
         txt = set_section_key(txt, "engines.lc0", "weights", json.dumps(lc0_weights))
+    if lc0_threads is not None:
+        txt = set_section_key(txt, "engines.lc0", "threads", str(lc0_threads))
+    if lc0_multipv is not None:
+        txt = set_section_key(txt, "engines.lc0", "multipv", str(lc0_multipv))
+    if lc0_minibatch is not None:
+        txt = set_section_key(txt, "engines.lc0", "minibatch_size", str(lc0_minibatch))
     if syzygy_dir is not None:
         txt = set_section_key(txt, "fusion", "syzygy_dir", json.dumps(syzygy_dir))
     tmp_cfg.parent.mkdir(parents=True, exist_ok=True)
@@ -158,12 +297,43 @@ def compute_elo_and_llr(w: int, d: int, l: int, elo0: float, elo1: float, alpha:
     }
 
 
+def _as_int(val: str | None, default: int) -> int:
+    if val is None:
+        return default
+    try:
+        return int(val)
+    except Exception:
+        try:
+            return int(float(val))
+        except Exception:
+            return default
+
+
+def _as_float(val: str | None, default: float) -> float:
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except Exception:
+        return default
+
+
+def _parse_opp_sf_option(spec: str) -> tuple[str, str]:
+    if "=" not in spec:
+        raise ValueError(f"invalid --opp-sf-option (expected KEY=VALUE): {spec}")
+    k, v = spec.split("=", 1)
+    k = k.strip()
+    if not k:
+        raise ValueError(f"invalid --opp-sf-option (empty key): {spec}")
+    return k, v.strip()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument(
         "--matchup",
-        choices=["maxxen_vs_sf", "maxxen_vs_lc0", "ablation_ranker", "sf_baseline"],
+        choices=["maxxen_vs_sf", "maxxen_vs_lc0", "ablation_ranker", "sf_baseline", "sf_vs_lc0"],
         required=True,
     )
     ap.add_argument("--games", type=int, default=20)
@@ -176,72 +346,234 @@ def main() -> int:
     ap.add_argument("--elo1", type=float, default=10.0)
     ap.add_argument("--alpha", type=float, default=0.05)
     ap.add_argument("--beta", type=float, default=0.05)
-    ap.add_argument("--fusion-mode", default="hybrid")
-    ap.add_argument("--ranker-enabled", action="store_true", default=True)
-    ap.add_argument("--ranker-weight", type=float, default=0.25)
-    ap.add_argument("--ranker-threshold", type=float, default=0.25)
-    ap.add_argument("--ranker-model", default=None)
-    ap.add_argument("--sf-threads", type=int, default=2)
-    ap.add_argument("--sf-hash", type=int, default=128)
-    ap.add_argument("--lc0-threads", type=int, default=2)
-    ap.add_argument("--lc0-minibatch", type=int, default=16)
-    ap.add_argument("--lc0-option-multipv", type=int, default=0)
-    ap.add_argument("--lc0-backend", default="onnx-cpu")
+    ap.add_argument("--fusion-mode", default=argparse.SUPPRESS)
+    ap.add_argument("--ranker-enabled", action="store_true", default=argparse.SUPPRESS)
+    ap.add_argument("--no-ranker-enabled", action="store_false", dest="ranker_enabled", default=argparse.SUPPRESS)
+    ap.add_argument("--ranker-weight", type=float, default=argparse.SUPPRESS)
+    ap.add_argument("--ranker-threshold", type=float, default=argparse.SUPPRESS)
+    ap.add_argument("--ranker-model", default=argparse.SUPPRESS)
+    ap.add_argument("--sf-threads", type=int, default=argparse.SUPPRESS)
+    ap.add_argument("--sf-hash", type=int, default=argparse.SUPPRESS)
+    ap.add_argument("--sf-multipv", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Stockfish MultiPV")
+    ap.add_argument("--opp-sf-threads", type=int, default=None, help="Opponent Stockfish Threads option (default: same as internal --sf-threads)")
+    ap.add_argument("--opp-sf-hash", type=int, default=None, help="Opponent Stockfish Hash option (default: same as internal --sf-hash)")
+    ap.add_argument("--opp-sf-option", action="append", default=[], help="Opponent Stockfish UCI option KEY=VALUE (repeatable)")
+    ap.add_argument("--opp-syzygy-dir", default=None, help="Syzygy tablebase directory for opponent engine")
+    ap.add_argument("--lc0-threads", type=int, default=argparse.SUPPRESS, help="Opponent Lc0 Threads option (default 2)")
+    ap.add_argument("--lc0-minibatch", type=int, default=argparse.SUPPRESS, help="Opponent Lc0 MinibatchSize option (default 16)")
+    ap.add_argument("--lc0-multipv", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Lc0 MultiPV")
+    ap.add_argument("--lc0-cfg-threads", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Lc0 Threads config")
+    ap.add_argument("--lc0-cfg-minibatch", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Lc0 MinibatchSize config")
+    ap.add_argument("--lc0-option-multipv", type=int, default=argparse.SUPPRESS, help="Opponent Lc0 MultiPV option (0 = leave default)")
+    ap.add_argument("--lc0-backend", default=argparse.SUPPRESS, help="Lc0 backend flag override (default: from base/merged config)")
     ap.add_argument("--lc0-args-csv", default=None)
-    ap.add_argument("--lc0-weights", default=str(HOME / "engines" / "lc0" / "t1-256x10-distilled-swa-2432500.pb.gz"))
+    ap.add_argument("--lc0-weights", default=argparse.SUPPRESS, help="Lc0 weights override (default: from base/merged config)")
     ap.add_argument("--cutechess", default=str(CUTECHESS))
     ap.add_argument("--maxxen-exe", default=str(MAXXEN_EXE))
     ap.add_argument("--sf-exe", default=str(SF_EXE))
     ap.add_argument("--lc0-exe", default=str(LC0_EXE))
-    ap.add_argument("--base-config", default=str(BASE_CONFIG))
-    ap.add_argument("--syzygy-dir", default=None)
+    ap.add_argument("--internal-lc0-exe", default=None, help="Optional separate Lc0 binary/wrapper for internal Maxxen Lc0 (e.g. CUDA_VISIBLE_DEVICES=0 wrapper)")
+    ap.add_argument("--opp-lc0-exe", default=None, help="Optional separate Lc0 binary/wrapper for opponent Lc0 (e.g. CUDA_VISIBLE_DEVICES=1 wrapper)")
+    ap.add_argument("--base-config", default=str(BASE_CONFIG), help="Base TOML config (or comma-separated base,overlay1,...)")
+    ap.add_argument("--merge-config", action="append", default=[], help="Merge additional TOML config/profile file(s) onto --base-config (repeatable)")
+    ap.add_argument("--syzygy-dir", default=argparse.SUPPRESS, help="Syzygy tablebase directory for Maxxen fusion/SF")
     ap.add_argument("--log-all", action="store_true")
     ap.add_argument("--debug", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="Generate configs/cmd and print effective summary without running CuteChess")
     ap.add_argument("--stage-lake", action="store_true")
     ap.add_argument("--lake-script", default=str(LAKE_SYNC))
     args = ap.parse_args()
 
     out_dir = HOME / "bench" / "results" / args.name
     out_dir.mkdir(parents=True, exist_ok=True)
-    # For non-Windows/Kaggle runs, keep results in cwd/results/<name> if HOME/bench lacks cutechess?
     pgn = out_dir / f"{args.name}.pgn"
     pgn.unlink(missing_ok=True)
 
-    base_config = Path(args.base_config)
+    # Resolve base + overlay config chain.
+    base_parts = [p.strip() for p in str(args.base_config).split(",") if p.strip()]
+    if not base_parts:
+        base_parts = [str(BASE_CONFIG)]
+    base_config = Path(base_parts[0])
+    merge_configs = [Path(p) for p in base_parts[1:]] + [Path(p) for p in args.merge_config]
+    for mc in merge_configs:
+        if not mc.is_file():
+            raise SystemExit(f"merge config not found: {mc}")
+
+    base_exists = base_config.is_file()
+    base_txt = base_config.read_text(encoding="utf-8") if base_exists else ""
+    merged_txt = merge_toml_text(base_txt, [mc.read_text(encoding="utf-8") for mc in merge_configs]) if merge_configs else base_txt
+    merged_kv = parse_toml_kv(merged_txt)
+
+    # Whether base/merge config should be respected for fields where run_sprt
+    # historically applied its own defaults (threads/hash/weights/ranker config).
+    custom_profile_input = bool(merge_configs) or (
+        base_exists and base_config.resolve() != BASE_CONFIG.resolve()
+    )
+
+    def cfg_val(section: str, key: str, default: str | None = None) -> str | None:
+        return merged_kv.get((section, key), default)
+
+    def pick_arg(attr: str, cfg_sec: str, cfg_key: str, historical_default):
+        if hasattr(args, attr):
+            return getattr(args, attr)
+        if custom_profile_input:
+            raw = cfg_val(cfg_sec, cfg_key)
+            if raw is not None:
+                if isinstance(raw, str) and raw.startswith('"'):
+                    try:
+                        return json.loads(raw)
+                    except Exception:
+                        return historical_default
+                if isinstance(historical_default, bool):
+                    if raw in ("true", "false"):
+                        return raw == "true"
+                elif isinstance(historical_default, int):
+                    return _as_int(raw, historical_default)
+                elif isinstance(historical_default, float):
+                    return _as_float(raw, historical_default)
+                elif isinstance(historical_default, str):
+                    return str(raw)
+        return historical_default
+
+    fusion_mode = pick_arg("fusion_mode", "fusion", "mode", "hybrid")
+    ranker_enabled = pick_arg("ranker_enabled", "ranker", "enabled", True)
+    ranker_weight = pick_arg("ranker_weight", "ranker", "weight_ranker", 0.25)
+    ranker_threshold = pick_arg("ranker_threshold", "ranker", "confidence_fallback_threshold", 0.25)
+    ranker_model = pick_arg("ranker_model", "ranker", "model", None)
+    sf_threads = pick_arg("sf_threads", "engines.stockfish", "threads", 2)
+    sf_hash = pick_arg("sf_hash", "engines.stockfish", "hash_mb", 128)
+    sf_multipv = pick_arg("sf_multipv", "engines.stockfish", "multipv", None)
+    lc0_cfg_threads = pick_arg("lc0_cfg_threads", "engines.lc0", "threads", None)
+    lc0_multipv = pick_arg("lc0_multipv", "engines.lc0", "multipv", None)
+    lc0_cfg_minibatch = pick_arg("lc0_cfg_minibatch", "engines.lc0", "minibatch_size", None)
+    syzygy_dir = pick_arg("syzygy_dir", "fusion", "syzygy_dir", None)
+
+    # Opponent Lc0 settings (historical defaults 2 threads, minibatch 16, MultiPV 1).
+    opp_lc0_threads = getattr(args, "lc0_threads", 2)
+    opp_lc0_minibatch = getattr(args, "lc0_minibatch", 16)
+    opp_lc0_option_multipv = getattr(args, "lc0_option_multipv", 0)
+
+    # Resolve Lc0 backend/args/weights preserving base/merged config unless overridden.
+    base_lc0_args: list[str] = []
+    raw_base_args = cfg_val("engines.lc0", "args")
+    if raw_base_args:
+        try:
+            parsed = json.loads(raw_base_args)
+            if isinstance(parsed, list):
+                base_lc0_args = [str(x) for x in parsed]
+        except Exception:
+            base_lc0_args = []
+    raw_base_weights = cfg_val("engines.lc0", "weights")
+    base_lc0_weights = ""
+    if raw_base_weights:
+        try:
+            base_lc0_weights = resolve_home_path(json.loads(raw_base_weights))
+        except Exception:
+            base_lc0_weights = ""
+
+    base_backend = "onnx-cpu"
+    for a in base_lc0_args:
+        if a.startswith("--backend="):
+            base_backend = a.split("=", 1)[1]
+            break
+
+    explicit_lc0_backend = getattr(args, "lc0_backend", None)
+    explicit_lc0_weights = getattr(args, "lc0_weights", None)
+    if explicit_lc0_weights is not None:
+        explicit_lc0_weights = resolve_home_path(str(explicit_lc0_weights))
+
+    if args.lc0_args_csv:
+        lc0_args = [x.strip() for x in args.lc0_args_csv.split(",") if x.strip()]
+        effective_lc0_weights = explicit_lc0_weights or base_lc0_weights or str(DEFAULT_LC0_WEIGHTS)
+        if not any(a.startswith("--weights") for a in lc0_args):
+            lc0_args.append(f"--weights={effective_lc0_weights}")
+        cfg_lc0_args = list(lc0_args)
+    else:
+        effective_lc0_backend = explicit_lc0_backend if explicit_lc0_backend is not None else base_backend
+        effective_lc0_weights = explicit_lc0_weights or base_lc0_weights or str(DEFAULT_LC0_WEIGHTS)
+        cfg_lc0_args = [f"--backend={effective_lc0_backend}"]
+        if explicit_lc0_backend is None and explicit_lc0_weights is None and base_lc0_args:
+            for a in base_lc0_args:
+                if a.startswith("--backend=") or a.startswith("--weights"):
+                    continue
+                cfg_lc0_args.append(a)
+        if not any(a.startswith("--weights") for a in cfg_lc0_args):
+            cfg_lc0_args.append(f"--weights={effective_lc0_weights}")
+        lc0_args = list(cfg_lc0_args)
+    effective_lc0_weights = explicit_lc0_weights or base_lc0_weights or str(DEFAULT_LC0_WEIGHTS)
+    if args.lc0_args_csv:
+        for a in lc0_args:
+            if a.startswith("--weights="):
+                effective_lc0_weights = a.split("=", 1)[1]
+
+    # Opponent Stockfish options (fair-match controls).
+    opp_sf_threads = args.opp_sf_threads if args.opp_sf_threads is not None else sf_threads
+    opp_sf_hash = args.opp_sf_hash if args.opp_sf_hash is not None else sf_hash
+    opp_sf_opts: dict[str, str] = {}
+
+    def set_opp_sf_opt(k: str, v: str) -> None:
+        for existing in list(opp_sf_opts.keys()):
+            if existing.lower() == k.lower():
+                del opp_sf_opts[existing]
+        opp_sf_opts[k] = str(v)
+
+    set_opp_sf_opt("Threads", str(opp_sf_threads))
+    set_opp_sf_opt("Hash", str(opp_sf_hash))
+    if args.opp_syzygy_dir:
+        set_opp_sf_opt("SyzygyPath", args.opp_syzygy_dir)
+    for spec in args.opp_sf_option:
+        try:
+            k, v = _parse_opp_sf_option(spec)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        set_opp_sf_opt(k, v)
+    # Reflect any overrides of Threads/Hash back into metadata.
+    for k, v in opp_sf_opts.items():
+        if k.lower() == "threads":
+            opp_sf_threads = _as_int(v, opp_sf_threads)
+        elif k.lower() == "hash":
+            opp_sf_hash = _as_int(v, opp_sf_hash)
+
+    def opp_sf_option_args() -> list[str]:
+        return [f"option.{k}={v}" for k, v in opp_sf_opts.items()]
+
     maxxen_exe = Path(args.maxxen_exe)
     sf_exe = Path(args.sf_exe)
     lc0_exe = Path(args.lc0_exe)
-    lc0_args = (
-        [x.strip() for x in args.lc0_args_csv.split(",") if x.strip()]
-        if args.lc0_args_csv
-        else [f"--backend={args.lc0_backend}", f"--weights={args.lc0_weights}"]
-    )
-    # Ensure weights flag present for maxxen config when args-csv has no --weights.
-    cfg_lc0_args = list(lc0_args)
-    if not any(a.startswith("--weights") for a in cfg_lc0_args) and args.lc0_weights:
-        cfg_lc0_args.append(f"--weights={args.lc0_weights}")
+    internal_lc0_exe = Path(args.internal_lc0_exe) if args.internal_lc0_exe else lc0_exe
+    opp_lc0_exe = Path(args.opp_lc0_exe) if args.opp_lc0_exe else lc0_exe
+
+    # Build shared kwargs for make_config.
+    def mk_kwargs(stage_rel: str, **extra) -> dict:
+        kw = dict(
+            base_config=base_config,
+            merge_configs=merge_configs,
+            fusion_mode=fusion_mode,
+            ranker_enabled=ranker_enabled,
+            ranker_weight=ranker_weight,
+            ranker_threshold=ranker_threshold,
+            ranker_model=ranker_model,
+            sf_threads=sf_threads,
+            sf_hash=sf_hash,
+            sf_multipv=sf_multipv,
+            sf_path=str(sf_exe),
+            lc0_path=str(internal_lc0_exe),
+            lc0_args=cfg_lc0_args,
+            lc0_weights=effective_lc0_weights,
+            lc0_threads=lc0_cfg_threads,
+            lc0_multipv=lc0_multipv,
+            lc0_minibatch=lc0_cfg_minibatch,
+            syzygy_dir=syzygy_dir,
+            log_all=args.log_all,
+        )
+        kw.update(extra)
+        return kw
 
     cmd = [args.cutechess]
     tmp_cfgs: list[Path] = []
     if args.matchup == "maxxen_vs_sf":
         cfg_a = out_dir / "maxxen_a.toml"
-        make_config(
-            cfg_a,
-            f"bench/results/{args.name}/stage_a",
-            base_config=base_config,
-            fusion_mode=args.fusion_mode,
-            ranker_enabled=args.ranker_enabled,
-            ranker_weight=args.ranker_weight,
-            ranker_threshold=args.ranker_threshold,
-            ranker_model=args.ranker_model,
-            sf_threads=args.sf_threads,
-            sf_hash=args.sf_hash,
-            sf_path=str(sf_exe),
-            lc0_path=str(lc0_exe),
-            lc0_args=cfg_lc0_args,
-            syzygy_dir=args.syzygy_dir,
-            log_all=args.log_all,
-        )
+        make_config(cfg_a, f"bench/results/{args.name}/stage_a", **mk_kwargs(f"bench/results/{args.name}/stage_a"))
         tmp_cfgs.append(cfg_a)
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
@@ -249,39 +581,26 @@ def main() -> int:
             "arg=--config", f"arg={cfg_a}",
             "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
             f"stderr={out_dir / 'sf_stderr.log'}",
-            f"option.Threads={args.sf_threads}", f"option.Hash={args.sf_hash}",
+            *opp_sf_option_args(),
         ]
     elif args.matchup == "maxxen_vs_lc0":
         cfg_a = out_dir / "maxxen_a.toml"
-        make_config(
-            cfg_a,
-            f"bench/results/{args.name}/stage_a",
-            base_config=base_config,
-            fusion_mode=args.fusion_mode,
-            ranker_enabled=args.ranker_enabled,
-            ranker_weight=args.ranker_weight,
-            ranker_threshold=args.ranker_threshold,
-            ranker_model=args.ranker_model,
-            sf_threads=args.sf_threads,
-            sf_hash=args.sf_hash,
-            sf_path=str(sf_exe),
-            lc0_path=str(lc0_exe),
-            lc0_args=cfg_lc0_args,
-            syzygy_dir=args.syzygy_dir,
-            log_all=args.log_all,
-        )
+        make_config(cfg_a, f"bench/results/{args.name}/stage_a", **mk_kwargs(f"bench/results/{args.name}/stage_a"))
         tmp_cfgs.append(cfg_a)
         eng_b = [
-            "-engine", f"cmd={lc0_exe}", f"dir={lc0_exe.parent}", "name=Lc0CUDA",
+            "-engine", f"cmd={opp_lc0_exe}", f"dir={opp_lc0_exe.parent}", "name=Lc0CUDA",
+            f"stderr={out_dir / 'lc0_stderr.log'}",
         ]
         for a in lc0_args:
             eng_b.append(f"arg={a}")
         eng_b += [
-            f"option.Threads={args.lc0_threads}",
-            f"option.MinibatchSize={args.lc0_minibatch}",
+            f"option.Threads={opp_lc0_threads}",
+            f"option.MinibatchSize={opp_lc0_minibatch}",
         ]
-        if args.lc0_option_multipv > 0:
-            eng_b.append(f"option.MultiPV={args.lc0_option_multipv}")
+        if args.opp_syzygy_dir:
+            eng_b.append(f"option.SyzygyPath={args.opp_syzygy_dir}")
+        if opp_lc0_option_multipv > 0:
+            eng_b.append(f"option.MultiPV={opp_lc0_option_multipv}")
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
             f"stderr={out_dir / 'maxxen_stderr.log'}",
@@ -291,26 +610,8 @@ def main() -> int:
     elif args.matchup == "ablation_ranker":
         cfg_a = out_dir / "maxxen_ranker.toml"
         cfg_b = out_dir / "maxxen_noranker.toml"
-        make_config(
-            cfg_a, f"bench/results/{args.name}/stage_a",
-            base_config=base_config,
-            fusion_mode=args.fusion_mode, ranker_enabled=True,
-            ranker_weight=args.ranker_weight, ranker_threshold=args.ranker_threshold,
-            ranker_model=args.ranker_model,
-            sf_threads=args.sf_threads, sf_hash=args.sf_hash,
-            sf_path=str(sf_exe), lc0_path=str(lc0_exe), lc0_args=cfg_lc0_args,
-            syzygy_dir=args.syzygy_dir, log_all=args.log_all,
-        )
-        make_config(
-            cfg_b, f"bench/results/{args.name}/stage_b",
-            base_config=base_config,
-            fusion_mode=args.fusion_mode, ranker_enabled=False,
-            ranker_weight=args.ranker_weight, ranker_threshold=args.ranker_threshold,
-            ranker_model=args.ranker_model,
-            sf_threads=args.sf_threads, sf_hash=args.sf_hash,
-            sf_path=str(sf_exe), lc0_path=str(lc0_exe), lc0_args=cfg_lc0_args,
-            syzygy_dir=args.syzygy_dir, log_all=args.log_all,
-        )
+        make_config(cfg_a, f"bench/results/{args.name}/stage_a", **mk_kwargs(f"bench/results/{args.name}/stage_a", ranker_enabled=True))
+        make_config(cfg_b, f"bench/results/{args.name}/stage_b", **mk_kwargs(f"bench/results/{args.name}/stage_b", ranker_enabled=False))
         tmp_cfgs += [cfg_a, cfg_b]
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenRanker",
@@ -320,20 +621,27 @@ def main() -> int:
             f"stderr={out_dir / 'maxxen_noranker_stderr.log'}",
             "arg=--config", f"arg={cfg_b}",
         ]
+    elif args.matchup == "sf_vs_lc0":
+        cmd += [
+            "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
+            f"stderr={out_dir / 'sf_stderr.log'}",
+            *opp_sf_option_args(),
+            "-engine", f"cmd={opp_lc0_exe}", f"dir={opp_lc0_exe.parent}", "name=Lc0CUDA",
+            f"stderr={out_dir / 'lc0_stderr.log'}",
+        ]
+        for a in lc0_args:
+            cmd.append(f"arg={a}")
+        cmd += [
+            f"option.Threads={opp_lc0_threads}",
+            f"option.MinibatchSize={opp_lc0_minibatch}",
+        ]
+        if args.opp_syzygy_dir:
+            cmd.append(f"option.SyzygyPath={args.opp_syzygy_dir}")
+        if opp_lc0_option_multipv > 0:
+            cmd.append(f"option.MultiPV={opp_lc0_option_multipv}")
     else:
         cfg_a = out_dir / "maxxen_sf.toml"
-        make_config(
-            cfg_a, f"bench/results/{args.name}/stage_a",
-            base_config=base_config,
-            fusion_mode="stockfish_only",
-            ranker_enabled=args.ranker_enabled,
-            ranker_weight=args.ranker_weight,
-            ranker_threshold=args.ranker_threshold,
-            ranker_model=args.ranker_model,
-            sf_threads=args.sf_threads, sf_hash=args.sf_hash,
-            sf_path=str(sf_exe), lc0_path=str(lc0_exe), lc0_args=cfg_lc0_args,
-            syzygy_dir=args.syzygy_dir, log_all=args.log_all,
-        )
+        make_config(cfg_a, f"bench/results/{args.name}/stage_a", **mk_kwargs(f"bench/results/{args.name}/stage_a", fusion_mode="stockfish_only", lc0_enabled=False))
         tmp_cfgs.append(cfg_a)
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenSF",
@@ -341,7 +649,7 @@ def main() -> int:
             "arg=--config", f"arg={cfg_a}",
             "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
             f"stderr={out_dir / 'sf_stderr.log'}",
-            f"option.Threads={args.sf_threads}", f"option.Hash={args.sf_hash}",
+            *opp_sf_option_args(),
         ]
 
     if args.st > 0:
@@ -361,6 +669,22 @@ def main() -> int:
     if args.debug:
         cmd += ["-debug", "all"]
 
+    if args.dry_run:
+        eff_cfg_summaries = {c.name: effective_config_summary(c) for c in tmp_cfgs}
+        print(json.dumps({
+            "name": args.name,
+            "matchup": args.matchup,
+            "dry_run": True,
+            "tc": f"st={args.st}" if args.st > 0 else args.tc,
+            "cmd": cmd,
+            "configs": [str(c) for c in tmp_cfgs],
+            "internal_lc0_backend": effective_lc0_backend if not args.lc0_args_csv else next((a.split("=", 1)[1] for a in lc0_args if a.startswith("--backend=")), None),
+            "internal_lc0_weights": effective_lc0_weights,
+            "lc0_args": lc0_args,
+            "effective_configs": eff_cfg_summaries,
+        }, indent=2), flush=True)
+        return 0
+
     t0 = time.time()
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=72000)
     elapsed = round(time.time() - t0, 2)
@@ -379,6 +703,8 @@ def main() -> int:
             return name.startswith("MaxxenRanker")
         if args.matchup == "sf_baseline":
             return name.startswith("MaxxenSF")
+        if args.matchup == "sf_vs_lc0":
+            return name.startswith("Stockfish")
         return name.startswith("Maxxen")
 
     for m in re.finditer(r'\[White "([^"]+)"\][\s\S]*?\[Black "([^"]+)"\][\s\S]*?\[Result "([^"]+)"\]', pgn_text):
@@ -399,6 +725,23 @@ def main() -> int:
             incomplete += 1
     stats = compute_elo_and_llr(eng_a_w, draws, eng_b_w, args.elo0, args.elo1, args.alpha, args.beta)
     sprt_lines = [ln for ln in out.splitlines() if "SPRT" in ln or "LLR" in ln or "Finished match" in ln]
+    eng_a_label = (
+        "Maxxen" if args.matchup in ("maxxen_vs_sf", "maxxen_vs_lc0")
+        else ("MaxxenRanker" if args.matchup == "ablation_ranker"
+              else ("MaxxenSF" if args.matchup == "sf_baseline" else "Stockfish19"))
+    )
+    eff_cfg_summaries = {c.name: effective_config_summary(c) for c in tmp_cfgs}
+    if eff_cfg_summaries:
+        primary_sum = next(iter(eff_cfg_summaries.values()))
+        eff_sf_thr = _as_int(primary_sum.get("engines.stockfish", {}).get("threads") or str(sf_threads), sf_threads)
+        eff_sf_hash = _as_int(primary_sum.get("engines.stockfish", {}).get("hash_mb") or str(sf_hash), sf_hash)
+        eff_sf_mpv = _as_int(primary_sum.get("engines.stockfish", {}).get("multipv"), 0) or sf_multipv
+        eff_lc0_thr = _as_int(primary_sum.get("engines.lc0", {}).get("threads"), 0) or lc0_cfg_threads
+        eff_lc0_mpv = _as_int(primary_sum.get("engines.lc0", {}).get("multipv"), 0) or lc0_multipv
+        eff_lc0_mb = _as_int(primary_sum.get("engines.lc0", {}).get("minibatch_size"), 0) or lc0_cfg_minibatch
+    else:
+        eff_sf_thr = eff_sf_hash = eff_sf_mpv = None
+        eff_lc0_thr = eff_lc0_mpv = eff_lc0_mb = None
     report = {
         "name": args.name,
         "matchup": args.matchup,
@@ -407,7 +750,7 @@ def main() -> int:
         "tc": tc_label,
         "games_requested": args.games,
         "pgn_games": len(results),
-        "engine_a": "Maxxen" if args.matchup in ("maxxen_vs_sf", "maxxen_vs_lc0") else ("MaxxenRanker" if args.matchup == "ablation_ranker" else "MaxxenSF"),
+        "engine_a": eng_a_label,
         "engine_a_raw_scores": {"wins": eng_a_w, "draws": draws, "losses": eng_b_w, "incomplete": incomplete},
         "white_perspective": {"1-0": w, "draws": d, "0-1": l},
         "sprt_stats": stats,
@@ -415,6 +758,28 @@ def main() -> int:
         "cmd": cmd,
         "pgn": str(pgn),
         "configs": [str(c) for c in tmp_cfgs],
+        "fair_match_meta": {
+            "base_config": str(base_config),
+            "merge_configs": [str(mc) for mc in merge_configs],
+            "internal_sf_threads": eff_sf_thr,
+            "internal_sf_hash_mb": eff_sf_hash,
+            "internal_sf_multipv": eff_sf_mpv,
+            "internal_lc0_threads": eff_lc0_thr,
+            "internal_lc0_multipv": eff_lc0_mpv,
+            "internal_lc0_minibatch": eff_lc0_mb,
+            "internal_lc0_backend": effective_lc0_backend if not args.lc0_args_csv else next((a.split("=", 1)[1] for a in lc0_args if a.startswith("--backend=")), None),
+            "internal_lc0_weights": effective_lc0_weights,
+            "internal_lc0_exe": str(internal_lc0_exe),
+            "opp_lc0_exe": str(opp_lc0_exe),
+            "opp_sf_threads": opp_sf_threads,
+            "opp_sf_hash_mb": opp_sf_hash,
+            "opp_sf_options": opp_sf_opts,
+            "opp_syzygy_dir": args.opp_syzygy_dir,
+            "opp_lc0_threads": opp_lc0_threads,
+            "opp_lc0_minibatch": opp_lc0_minibatch,
+            "opp_lc0_multipv": opp_lc0_option_multipv,
+            "effective_configs": eff_cfg_summaries,
+        },
     }
     (out_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2), flush=True)

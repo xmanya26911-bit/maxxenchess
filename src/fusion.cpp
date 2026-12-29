@@ -31,25 +31,27 @@ double clamp01(double v) {
     return std::max(0.0, std::min(1.0, v));
 }
 
-double expectedFromSfFields(bool hasMate, int mate, bool hasCp, int cp) {
+double expectedFromSfFields(bool hasMate, int mate, bool hasCp, int cp,
+                            bool useWdl = false, bool hasWdl = false,
+                            double wdlWin = 0.0, double wdlDraw = 0.0) {
     if (hasMate) {
         if (mate > 0) return 1.0;
         if (mate < 0) return 0.0;
         return 0.5;
     }
+    if (useWdl && hasWdl) return clamp01(wdlWin + 0.5 * wdlDraw);
     if (hasCp) return expectedFromCp(cp);
     return 0.5;
 }
 
-double expectedFromLc0Fields(const FusedCandidate& f) {
-    if (f.lc0HasWdl) {
-        return clamp01(f.lc0Wdl[0] + 0.5 * f.lc0Wdl[1]);
-    }
+double expectedFromLc0Fields(const FusedCandidate& f, bool useLc0Cp = false) {
     if (f.lc0HasMate) {
         if (f.lc0Mate > 0) return 1.0;
         if (f.lc0Mate < 0) return 0.0;
         return 0.5;
     }
+    if (useLc0Cp && f.lc0HasCp) return expectedFromCp(f.lc0Cp);
+    if (f.lc0HasWdl) return clamp01(f.lc0Wdl[0] + 0.5 * f.lc0Wdl[1]);
     if (f.lc0HasCp) return expectedFromCp(f.lc0Cp);
     return 0.5;
 }
@@ -264,6 +266,7 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
 
     // SF top evaluation and margin.
     double sfBestExp = 0.5;
+    double sfBestCpExp = 0.5;
     bool sfTopHasMate = false;
     int sfTopMate = 0;
     bool sfSecondExists = false;
@@ -272,7 +275,11 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
         auto it = items.find(normalizeMoveToken(sf.bestmove));
         if (it != items.end()) {
             sfBestExp = expectedFromSfFields(it->second.sfHasMate, it->second.sfMate,
-                                             it->second.sfHasCp, it->second.sfCp);
+                                             it->second.sfHasCp, it->second.sfCp,
+                                             cfg.useSfWdl, it->second.sfHasWdl,
+                                             it->second.sfWdl[0], it->second.sfWdl[1]);
+            sfBestCpExp = expectedFromSfFields(it->second.sfHasMate, it->second.sfMate,
+                                               it->second.sfHasCp, it->second.sfCp);
             sfTopHasMate = it->second.sfHasMate;
             sfTopMate = it->second.sfMate;
         }
@@ -294,14 +301,33 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
     if (lc0Avail) {
         auto it = items.find(normalizeMoveToken(lc0.bestmove));
         if (it != items.end()) {
-            lc0BestExp = expectedFromLc0Fields(it->second);
+            lc0BestExp = expectedFromLc0Fields(it->second, cfg.useLc0Cp);
+        }
+    }
+
+    // Last-ranked score per engine (for optional relative missing-candidate clamp).
+    double sfLastRankExp = sfBestExp;
+    double lc0LastRankExp = lc0BestExp;
+    int sfMaxRank = 0;
+    int lc0MaxRank = 0;
+    for (const auto& kv : items) {
+        const auto& f = kv.second;
+        if (f.inSf && f.sfRank > sfMaxRank) {
+            sfMaxRank = f.sfRank;
+            sfLastRankExp = expectedFromSfFields(f.sfHasMate, f.sfMate, f.sfHasCp, f.sfCp,
+                                                 cfg.useSfWdl, f.sfHasWdl,
+                                                 f.sfWdl[0], f.sfWdl[1]);
+        }
+        if (f.inLc0 && f.lc0Rank > lc0MaxRank) {
+            lc0MaxRank = f.lc0Rank;
+            lc0LastRankExp = expectedFromLc0Fields(f, cfg.useLc0Cp);
         }
     }
 
     // Tactical / position classification.
     double sfMarginCp = 0.0;
     if (sfAvail && sfSecondExists) {
-        sfMarginCp = cpFromExpected(sfBestExp) - cpFromExpected(sfSecondExp);
+        sfMarginCp = cpFromExpected(sfBestCpExp) - cpFromExpected(sfSecondExp);
     }
     auto sfTopFlags = sfAvail ? analyzeMoveFlags(pos.board, sf.bestmove) : std::vector<std::string>{};
     bool sfTopForcing = false;
@@ -345,6 +371,17 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
     } else if (sfAvail && !lc0Avail) {
         wSf = 1.0;
         wLc0 = 0.0;
+    } else if (sfAvail && lc0Avail) {
+        wSf = std::max(0.0, wSf);
+        wLc0 = std::max(0.0, wLc0);
+        const double wsum = wSf + wLc0;
+        if (wsum > 1e-9) {
+            wSf /= wsum;
+            wLc0 /= wsum;
+        } else {
+            wSf = 0.5;
+            wLc0 = 0.5;
+        }
     }
     dec.weightSf = wSf;
     dec.weightLc0 = wLc0;
@@ -379,20 +416,26 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
     }
 
     // Score every merged candidate.
-    const double missingPenalty = 0.08;
+    const double missingPenalty = std::max(0.0, cfg.missingPenalty);
+    auto missingExp = [&](double bestExp, double lastRankExp) {
+        double v = clamp01(bestExp - missingPenalty);
+        if (cfg.missingPenaltyClamp) v = std::min(v, clamp01(lastRankExp));
+        return v;
+    };
     for (auto& kv : items) {
         auto& f = kv.second;
         double sfExp;
         if (f.inSf) {
-            sfExp = expectedFromSfFields(f.sfHasMate, f.sfMate, f.sfHasCp, f.sfCp);
+            sfExp = expectedFromSfFields(f.sfHasMate, f.sfMate, f.sfHasCp, f.sfCp,
+                                         cfg.useSfWdl, f.sfHasWdl, f.sfWdl[0], f.sfWdl[1]);
         } else {
-            sfExp = clamp01(sfBestExp - missingPenalty);
+            sfExp = missingExp(sfBestExp, sfLastRankExp);
         }
         double lc0Exp;
         if (f.inLc0) {
-            lc0Exp = expectedFromLc0Fields(f);
+            lc0Exp = expectedFromLc0Fields(f, cfg.useLc0Cp);
         } else {
-            lc0Exp = clamp01(lc0BestExp - missingPenalty);
+            lc0Exp = missingExp(lc0BestExp, lc0LastRankExp);
         }
         f.sfScore = sfExp;
         f.lc0Score = lc0Exp;
@@ -419,7 +462,13 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
         f.gatePenalty = 0.0;
 
         if (sfAvail) {
-            double drop = cpFromExpected(sfBestExp) - cpFromExpected(sfExp);
+            double sfCandCpExp;
+            if (f.inSf) {
+                sfCandCpExp = expectedFromSfFields(f.sfHasMate, f.sfMate, f.sfHasCp, f.sfCp);
+            } else {
+                sfCandCpExp = clamp01(sfBestCpExp - missingPenalty);
+            }
+            double drop = cpFromExpected(sfBestCpExp) - cpFromExpected(sfCandCpExp);
             if (drop > cfg.tacticalFloorCp) {
                 f.gatePenalty += 0.35;
                 addUniqueFlag(f.tacticalFlags, "sf_floor_penalty");

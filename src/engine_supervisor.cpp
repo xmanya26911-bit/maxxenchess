@@ -7,6 +7,18 @@
 
 namespace maxxen {
 
+namespace {
+
+bool hasForcedMate(const SearchResult& res) {
+    if (!res.ok) return false;
+    for (const auto& c : res.candidates) {
+        if (c.rank == 1 && c.hasMate && c.mate > 0) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 EngineSupervisor::EngineSupervisor(Config cfg, int processPid)
     : cfg_(std::move(cfg)),
       pid_(processPid),
@@ -335,10 +347,13 @@ SearchResult EngineSupervisor::searchHybrid(const GoParams& params,
         sfWaitMs = base + std::max(0, cfg_.stockfish.search_grace_ms);
         lc0WaitMs = base + std::max(0, cfg_.lc0.search_grace_ms);
     } else if (clockMode) {
-        int softMs = tb.soft_budget_ms > 0 ? tb.soft_budget_ms : 300;
-        goArgs = {"movetime", std::to_string(softMs)};
-        sfWaitMs = softMs + std::min(cfg_.stockfish.search_grace_ms, 1000) + 250;
-        lc0WaitMs = softMs + std::min(cfg_.lc0.search_grace_ms, 800) + 250;
+        // Pass the player clock directly so internal engines apply their own
+        // time management, move overhead and movestogo handling (matching
+        // single-engine mode); computeBudget already bounds hard timeout.
+        goArgs = tb.go_args;
+        int hardMs = tb.hard_timeout_ms > 0 ? tb.hard_timeout_ms : 30000;
+        sfWaitMs = hardMs + std::max(0, cfg_.stockfish.search_grace_ms);
+        lc0WaitMs = hardMs + std::max(0, cfg_.lc0.search_grace_ms);
     } else {
         goArgs = {"infinite"};
         sfWaitMs = 0;
@@ -371,6 +386,7 @@ SearchResult EngineSupervisor::searchHybrid(const GoParams& params,
     lcRes.engineName = "lc0";
     sfRes.ok = false;
     lcRes.ok = false;
+    std::atomic<bool> lcDone{false};
 
     std::thread sfThread;
     std::thread lcThread;
@@ -380,17 +396,22 @@ SearchResult EngineSupervisor::searchHybrid(const GoParams& params,
         sfRes.error = e1.empty() ? "stockfish unavailable" : e1;
     }
     if (lcReady) {
-        lcThread = std::thread([&]() { lcRes = runEngine(lc0_.get(), lc0WaitMs); });
+        lcThread = std::thread([&]() {
+            lcRes = runEngine(lc0_.get(), lc0WaitMs);
+            lcDone.store(true);
+        });
     } else {
         lcRes.error = e2.empty() ? "lc0 unavailable" : e2;
     }
     if (sfThread.joinable()) sfThread.join();
+    // Optional consensus early-stop: if SF has a forced mate and Lc0 is still
+    // searching, stop Lc0 immediately to preserve clock time (no-op by default).
+    if (cfg_.fusion.consensusEarlyStop && !lcDone.load() && hasForcedMate(sfRes) && lc0_) {
+        lc0_->sendStop();
+    }
     if (lcThread.joinable()) lcThread.join();
 
     // Clean up engines that hung/crashed during the parallel window.
-    if (!sfRes.ok && sf_->isHealthy() && !stopRequested.load()) {
-        // Leave healthy engine running; if it timed out in waitBestmove it may still be responsive.
-    }
     if (sfRes.error.find("exited") != std::string::npos || sfRes.error.find("timeout") != std::string::npos) {
         sf_->shutdown();
     }

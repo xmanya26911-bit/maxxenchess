@@ -154,6 +154,10 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.fusion.mode = "hybrid";
     cfg.fusion.disagreementEvalGapCp = 80;
     cfg.fusion.consensusEarlyStop = false;
+    cfg.fusion.useSfWdl = false;
+    cfg.fusion.useLc0Cp = false;
+    cfg.fusion.missingPenalty = 0.08;
+    cfg.fusion.missingPenaltyClamp = false;
     cfg.fusion.tacticalMarginCp = 90;
     cfg.fusion.tacticalFloorCp = 300;
     cfg.fusion.wSfOpening = 0.50;
@@ -211,6 +215,10 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["fusion.mode"] = cfg.fusion.mode;
     kv["fusion.disagreement_eval_gap_cp"] = static_cast<long long>(cfg.fusion.disagreementEvalGapCp);
     kv["fusion.consensus_early_stop"] = cfg.fusion.consensusEarlyStop;
+    kv["fusion.use_sf_wdl"] = cfg.fusion.useSfWdl;
+    kv["fusion.use_lc0_cp"] = cfg.fusion.useLc0Cp;
+    kv["fusion.missing_penalty"] = cfg.fusion.missingPenalty;
+    kv["fusion.missing_penalty_clamp"] = cfg.fusion.missingPenaltyClamp;
     kv["fusion.tactical_margin_cp"] = static_cast<long long>(cfg.fusion.tacticalMarginCp);
     kv["fusion.tactical_floor_cp"] = static_cast<long long>(cfg.fusion.tacticalFloorCp);
     kv["fusion.w_sf_opening"] = cfg.fusion.wSfOpening;
@@ -356,6 +364,10 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getString("fusion.mode", cfg.fusion.mode);
     getInt("fusion.disagreement_eval_gap_cp", cfg.fusion.disagreementEvalGapCp);
     getBool("fusion.consensus_early_stop", cfg.fusion.consensusEarlyStop);
+    getBool("fusion.use_sf_wdl", cfg.fusion.useSfWdl);
+    getBool("fusion.use_lc0_cp", cfg.fusion.useLc0Cp);
+    getDouble("fusion.missing_penalty", cfg.fusion.missingPenalty);
+    getBool("fusion.missing_penalty_clamp", cfg.fusion.missingPenaltyClamp);
     getInt("fusion.tactical_margin_cp", cfg.fusion.tacticalMarginCp);
     getInt("fusion.tactical_floor_cp", cfg.fusion.tacticalFloorCp);
     getDouble("fusion.w_sf_opening", cfg.fusion.wSfOpening);

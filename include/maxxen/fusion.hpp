@@ -12,6 +12,10 @@ struct FusionConfig {
     std::string mode = "hybrid";  // hybrid | stockfish_only | lc0_only
     int disagreementEvalGapCp = 80;
     bool consensusEarlyStop = false;
+    bool useSfWdl = false;        // optional SF WDL scale alignment (default false preserves M4/GPU v4)
+    bool useLc0Cp = false;        // optional Lc0 cp+logistic instead of Lc0 WDL (default false)
+    double missingPenalty = 0.08; // probability penalty for candidate absent from an engine
+    bool missingPenaltyClamp = false;  // cap missing-engine score at engine's last ranked score
     int tacticalMarginCp = 90;
     int tacticalFloorCp = 300;
 
