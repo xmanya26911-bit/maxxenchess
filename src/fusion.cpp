@@ -339,6 +339,7 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
     if (sfTopHasMate && sfTopMate != 0) tactical = true;
     if (sfAvail && sfSecondExists && sfMarginCp >= cfg.tacticalMarginCp) tactical = true;
     if (sfTopForcing && sfSecondExists && sfMarginCp >= 40.0) tactical = true;
+    if (cfg.sfMpv1Compat && sfAvail && !sfSecondExists && sfTopForcing) tactical = true;
 
     if (tactical) {
         dec.positionClass = "tactical";
@@ -481,6 +482,17 @@ FusionDecision fuseCandidates(const PositionFeatures& pos,
             } else if (f.sfHasMate && f.sfMate < 0) {
                 f.gatePenalty += 1.0;
                 addUniqueFlag(f.tacticalFlags, "sf_losing_mate");
+            }
+        }
+        // Opt-in SF MPV1 trust penalty: when SF has no second candidate and values
+        // its top move much higher than Lc0 values its own top move, penalize
+        // non-SF-top candidates (val-supported trigger: sf_adv_cp >= 100, penalty 0.10).
+        if (sfAvail && !sfSecondExists && lc0Avail && cfg.sfMpv1TrustPenalty > 0.0) {
+            const double sfAdvCp = cpFromExpected(sfBestExp) - cpFromExpected(lc0BestExp);
+            if (sfAdvCp >= static_cast<double>(cfg.sfMpv1TrustCp) &&
+                f.move != normalizeMoveToken(sf.bestmove)) {
+                f.gatePenalty += std::max(0.0, cfg.sfMpv1TrustPenalty);
+                addUniqueFlag(f.tacticalFlags, "sf_mpv1_trust_penalty");
             }
         }
 

@@ -257,6 +257,82 @@ int main() {
     require(g1Big != nullptr && std::abs(g1Big->lc0Score - 0.497) < 1e-6,
             "expected missing_penalty=0.20 score 0.497 for g1f3");
 
+    // 4f. Opt-in SF MPV1 compat: T1 forcing-move tactical classification only.
+    PositionFeatures capPos = extractPositionFeatures(
+        "position fen rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", err);
+    require(err.empty(), "cap FEN parse error: " + err);
+    SearchResult sfMpv1Forcing;
+    sfMpv1Forcing.ok = true;
+    sfMpv1Forcing.bestmove = "e4d5";
+    sfMpv1Forcing.candidates = {mkCand("e4d5", 1, true, 50)};
+    SearchResult lcMpv1Forcing;
+    lcMpv1Forcing.ok = true;
+    lcMpv1Forcing.bestmove = "e4d5";
+    EngineCandidate lf1 = mkCand("e4d5", 1, true, 40);
+    EngineCandidate lf2 = mkCand("g1f3", 2, true, 20);
+    lcMpv1Forcing.candidates = {lf1, lf2};
+    FusionDecision dForcingOff = fuseCandidates(capPos, sfMpv1Forcing, lcMpv1Forcing, cfg);
+    require(dForcingOff.positionClass == "opening",
+            "MPV1 forcing should not be tactical by default, got " + dForcingOff.positionClass);
+    FusionConfig cfgMpv1 = cfg;
+    cfgMpv1.sfMpv1Compat = true;
+    FusionDecision dForcingOn = fuseCandidates(capPos, sfMpv1Forcing, lcMpv1Forcing, cfgMpv1);
+    require(dForcingOn.positionClass == "tactical",
+            "MPV1 forcing should be tactical with sf_mpv1_compat=true, got " + dForcingOn.positionClass);
+    require(std::abs(dForcingOn.weightSf - 0.80) < 1e-9 && std::abs(dForcingOn.weightLc0 - 0.20) < 1e-9,
+            "MPV1 tactical weights wrong");
+    SearchResult sfMpv1Quiet;
+    sfMpv1Quiet.ok = true;
+    sfMpv1Quiet.bestmove = "g1f3";
+    sfMpv1Quiet.candidates = {mkCand("g1f3", 1, true, 30)};
+    SearchResult lcMpv1Quiet;
+    lcMpv1Quiet.ok = true;
+    lcMpv1Quiet.bestmove = "g1f3";
+    lcMpv1Quiet.candidates = {mkCand("g1f3", 1, true, 25)};
+    FusionDecision dQuietMpv1 = fuseCandidates(startPos, sfMpv1Quiet, lcMpv1Quiet, cfgMpv1);
+    require(dQuietMpv1.positionClass == "opening",
+            "MPV1 quiet move must stay opening with compat=true, got " + dQuietMpv1.positionClass);
+
+    // 4g. Opt-in SF MPV1 trust penalty (sf_adv_cp >= threshold penalizes non-SF-top).
+    PositionFeatures midPos = extractPositionFeatures(
+        "position fen r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 9 10", err);
+    require(err.empty(), "mid FEN parse error: " + err);
+    SearchResult sfTrust;
+    sfTrust.ok = true;
+    sfTrust.bestmove = "a1a2";
+    sfTrust.candidates = {mkCand("a1a2", 1, true, 200)};
+    SearchResult lcTrust;
+    lcTrust.ok = true;
+    lcTrust.bestmove = "h1h2";
+    EngineCandidate lt1 = mkCand("h1h2", 1, true, 20);
+    EngineCandidate lt2 = mkCand("a1a2", 2, true, -100);
+    lcTrust.candidates = {lt1, lt2};
+    FusionDecision dTrustOff = fuseCandidates(midPos, sfTrust, lcTrust, cfg);
+    require(dTrustOff.positionClass == "middlegame", "expected middlegame, got " + dTrustOff.positionClass);
+    require(dTrustOff.bestmove == "h1h2",
+            "expected Lc0 top h1h2 default override, got " + dTrustOff.bestmove);
+    FusionConfig cfgTrust = cfg;
+    cfgTrust.sfMpv1TrustPenalty = 0.10;
+    cfgTrust.sfMpv1TrustCp = 100;
+    FusionDecision dTrustOn = fuseCandidates(midPos, sfTrust, lcTrust, cfgTrust);
+    require(dTrustOn.bestmove == "a1a2",
+            "expected trust penalty to protect SF top a1a2, got " + dTrustOn.bestmove);
+    const FusedCandidate* h1h2 = findCand(dTrustOn, "h1h2");
+    require(h1h2 != nullptr && std::abs(h1h2->gatePenalty - 0.10) < 1e-9,
+            "expected 0.10 trust gate penalty on h1h2");
+    bool hasTrustFlag = false;
+    if (h1h2) {
+        for (const auto& fl : h1h2->tacticalFlags) {
+            if (fl == "sf_mpv1_trust_penalty") hasTrustFlag = true;
+        }
+    }
+    require(hasTrustFlag, "expected sf_mpv1_trust_penalty flag");
+    FusionConfig cfgTrustHigh = cfgTrust;
+    cfgTrustHigh.sfMpv1TrustCp = 250;  // sfAdvCp=180 < 250 -> no trust penalty
+    FusionDecision dTrustHigh = fuseCandidates(midPos, sfTrust, lcTrust, cfgTrustHigh);
+    require(dTrustHigh.bestmove == "h1h2",
+            "expected no trust penalty when sfAdvCp < threshold, got " + dTrustHigh.bestmove);
+
     std::cout << "FUSION_UNIT_TESTS_PASS" << std::endl;
 
     // 5. Level 3 ranker integration (if trained model file exists).

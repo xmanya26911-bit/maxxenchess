@@ -158,6 +158,9 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.fusion.useLc0Cp = false;
     cfg.fusion.missingPenalty = 0.08;
     cfg.fusion.missingPenaltyClamp = false;
+    cfg.fusion.sfMpv1Compat = false;
+    cfg.fusion.sfMpv1TrustPenalty = 0.0;
+    cfg.fusion.sfMpv1TrustCp = 100;
     cfg.fusion.tacticalMarginCp = 90;
     cfg.fusion.tacticalFloorCp = 300;
     cfg.fusion.wSfOpening = 0.50;
@@ -219,6 +222,9 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["fusion.use_lc0_cp"] = cfg.fusion.useLc0Cp;
     kv["fusion.missing_penalty"] = cfg.fusion.missingPenalty;
     kv["fusion.missing_penalty_clamp"] = cfg.fusion.missingPenaltyClamp;
+    kv["fusion.sf_mpv1_compat"] = cfg.fusion.sfMpv1Compat;
+    kv["fusion.sf_mpv1_trust_penalty"] = cfg.fusion.sfMpv1TrustPenalty;
+    kv["fusion.sf_mpv1_trust_cp"] = static_cast<long long>(cfg.fusion.sfMpv1TrustCp);
     kv["fusion.tactical_margin_cp"] = static_cast<long long>(cfg.fusion.tacticalMarginCp);
     kv["fusion.tactical_floor_cp"] = static_cast<long long>(cfg.fusion.tacticalFloorCp);
     kv["fusion.w_sf_opening"] = cfg.fusion.wSfOpening;
@@ -368,6 +374,9 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getBool("fusion.use_lc0_cp", cfg.fusion.useLc0Cp);
     getDouble("fusion.missing_penalty", cfg.fusion.missingPenalty);
     getBool("fusion.missing_penalty_clamp", cfg.fusion.missingPenaltyClamp);
+    getBool("fusion.sf_mpv1_compat", cfg.fusion.sfMpv1Compat);
+    getDouble("fusion.sf_mpv1_trust_penalty", cfg.fusion.sfMpv1TrustPenalty);
+    getInt("fusion.sf_mpv1_trust_cp", cfg.fusion.sfMpv1TrustCp);
     getInt("fusion.tactical_margin_cp", cfg.fusion.tacticalMarginCp);
     getInt("fusion.tactical_floor_cp", cfg.fusion.tacticalFloorCp);
     getDouble("fusion.w_sf_opening", cfg.fusion.wSfOpening);

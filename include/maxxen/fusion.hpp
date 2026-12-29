@@ -16,6 +16,9 @@ struct FusionConfig {
     bool useLc0Cp = false;        // optional Lc0 cp+logistic instead of Lc0 WDL (default false)
     double missingPenalty = 0.08; // probability penalty for candidate absent from an engine
     bool missingPenaltyClamp = false;  // cap missing-engine score at engine's last ranked score
+    bool sfMpv1Compat = false;    // opt-in SF MPV1 forcing-move tactical classification (T1 only)
+    double sfMpv1TrustPenalty = 0.0;  // opt-in extra gate penalty on non-SF-top moves when SF MPV1
+    int sfMpv1TrustCp = 100;      // SF advantage (cp) threshold to trigger sfMpv1TrustPenalty
     int tacticalMarginCp = 90;
     int tacticalFloorCp = 300;
 
