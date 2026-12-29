@@ -18,11 +18,13 @@ struct EngineConfig {
     int hash_mb = 512;
     int multipv = 1;
     int minibatch_size = 1;
-    int move_overhead_ms = 30;
+    int move_overhead_ms = 30;      // Stockfish "Move Overhead"; Lc0 uses -1 (unset/compat) by default
     int ready_timeout_ms = 30000;
     int search_grace_ms = 500;
-    std::string syzygy_dir;         // Stockfish SyzygyPath (optional)
+    std::string syzygy_dir;         // SyzygyPath (Stockfish/Lc0, optional; empty = unset)
     int syzygy_pieces = 5;
+    int syzygy_probe_depth = -1;    // optional SyzygyProbeDepth (<0 = unset/compat)
+    int syzygy_50move_rule = -1;    // optional Syzygy50MoveRule (-1 unset, 0 false, 1 true)
 };
 
 struct Config {

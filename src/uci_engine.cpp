@@ -285,21 +285,34 @@ bool UciEngine::handshakeAndConfigure(std::string& err) {
         if (cfg_.move_overhead_ms >= 0) setOptionIfSupported("Move Overhead", std::to_string(cfg_.move_overhead_ms));
         setOptionIfSupported("UCI_ShowWDL", "true");
         if (!cfg_.eval_file.empty()) setOptionIfSupported("EvalFile", cfg_.eval_file);
-        if (!cfg_.syzygy_dir.empty()) {
-            std::error_code ec;
-            if (std::filesystem::exists(cfg_.syzygy_dir, ec)) {
-                setOptionIfSupported("SyzygyPath", cfg_.syzygy_dir);
-                if (cfg_.syzygy_pieces > 0) {
-                    setOptionIfSupported("SyzygyProbeLimit", std::to_string(cfg_.syzygy_pieces));
-                }
-            }
-        }
     } else if (name_ == "lc0") {
         if (cfg_.threads > 0) setOptionIfSupported("Threads", std::to_string(cfg_.threads));
         if (cfg_.multipv > 0) setOptionIfSupported("MultiPV", std::to_string(cfg_.multipv));
         if (cfg_.minibatch_size > 0) setOptionIfSupported("MinibatchSize", std::to_string(cfg_.minibatch_size));
+        // Lc0 defaults MoveOverheadMs to 200 ms; only send when configured
+        // (>= 0) so existing configs remain bit-compatible (default -1).
+        if (cfg_.move_overhead_ms >= 0) {
+            setOptionIfSupported("MoveOverheadMs", std::to_string(cfg_.move_overhead_ms));
+        }
         setOptionIfSupported("UCI_ShowWDL", "true");
         setOptionIfSupported("ScoreType", "centipawn");
+    }
+    // Syzygy tablebases (shared by Stockfish and Lc0; each option is sent only
+    // if the engine advertises support and the configured directory exists).
+    if (!cfg_.syzygy_dir.empty()) {
+        std::error_code ec;
+        if (std::filesystem::exists(cfg_.syzygy_dir, ec)) {
+            setOptionIfSupported("SyzygyPath", cfg_.syzygy_dir);
+            if (cfg_.syzygy_pieces > 0) {
+                setOptionIfSupported("SyzygyProbeLimit", std::to_string(cfg_.syzygy_pieces));
+            }
+            if (cfg_.syzygy_probe_depth >= 0) {
+                setOptionIfSupported("SyzygyProbeDepth", std::to_string(cfg_.syzygy_probe_depth));
+            }
+            if (cfg_.syzygy_50move_rule >= 0) {
+                setOptionIfSupported("Syzygy50MoveRule", cfg_.syzygy_50move_rule > 0 ? "true" : "false");
+            }
+        }
     }
 
     return isready(cfg_.ready_timeout_ms, err);

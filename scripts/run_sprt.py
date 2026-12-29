@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -41,8 +43,10 @@ SUMMARY_KEYS = {
     ("engines.lc0", "threads"),
     ("engines.lc0", "multipv"),
     ("engines.lc0", "minibatch_size"),
+    ("engines.lc0", "move_overhead_ms"),
     ("engines.lc0", "ready_timeout_ms"),
     ("engines.lc0", "search_grace_ms"),
+    ("engines.lc0", "syzygy_dir"),
     ("fusion", "mode"),
     ("fusion", "disagreement_eval_gap_cp"),
     ("fusion", "consensus_early_stop"),
@@ -200,6 +204,8 @@ def make_config(
     lc0_multipv: int | None = None,
     lc0_threads: int | None = None,
     lc0_minibatch: int | None = None,
+    lc0_move_overhead_ms: int | None = None,
+    lc0_syzygy_dir: str | None = None,
     merge_configs: list[Path] | None = None,
     overrides: dict[str, str] | None = None,
 ) -> None:
@@ -249,6 +255,10 @@ def make_config(
         txt = set_section_key(txt, "engines.lc0", "multipv", str(lc0_multipv))
     if lc0_minibatch is not None:
         txt = set_section_key(txt, "engines.lc0", "minibatch_size", str(lc0_minibatch))
+    if lc0_move_overhead_ms is not None:
+        txt = set_section_key(txt, "engines.lc0", "move_overhead_ms", str(lc0_move_overhead_ms))
+    if lc0_syzygy_dir is not None:
+        txt = set_section_key(txt, "engines.lc0", "syzygy_dir", json.dumps(lc0_syzygy_dir))
     if syzygy_dir is not None:
         txt = set_section_key(txt, "fusion", "syzygy_dir", json.dumps(syzygy_dir))
     tmp_cfg.parent.mkdir(parents=True, exist_ok=True)
@@ -377,6 +387,9 @@ def main() -> int:
     ap.add_argument("--st", type=float, default=0.0, help="Fixed seconds per move (overrides --tc)")
     ap.add_argument("--timemargin", type=int, default=5000)
     ap.add_argument("--book", default=str(DEV_BOOK))
+    ap.add_argument("--openings-seed", type=int, default=None, help="Deterministic shuffle seed for --book (Random(seed).shuffle(indices), same as Kaggle kernel)")
+    ap.add_argument("--openings-slice-start", type=int, default=0, help="Start index into book lines (after optional shuffle)")
+    ap.add_argument("--openings-slice-count", type=int, default=0, help="Number of openings in slice (0 = ceil(games/2) for paired colors)")
     ap.add_argument("--elo0", type=float, default=0.0)
     ap.add_argument("--elo1", type=float, default=10.0)
     ap.add_argument("--alpha", type=float, default=0.05)
@@ -399,7 +412,13 @@ def main() -> int:
     ap.add_argument("--lc0-multipv", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Lc0 MultiPV")
     ap.add_argument("--lc0-cfg-threads", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Lc0 Threads config")
     ap.add_argument("--lc0-cfg-minibatch", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Lc0 MinibatchSize config")
+    ap.add_argument("--lc0-cfg-move-overhead-ms", type=int, default=None, help="Internal Maxxen Lc0 move_overhead_ms config (-1=unset/compat; 30=recommended for 1s/move)")
+    ap.add_argument("--lc0-syzygy-dir", default=None, help="Internal Maxxen Lc0 SyzygyPath config (engines.lc0.syzygy_dir)")
+    ap.add_argument("--lc0-arg", action="append", default=[], help="Extra Lc0 CLI arg for internal Maxxen Lc0 (repeatable; e.g. --lc0-arg=--backend=multiplexing)")
+    ap.add_argument("--lc0-backend-opts", default=None, help="Internal Maxxen Lc0 --backend-opts value; implies --backend=multiplexing unless overridden")
     ap.add_argument("--lc0-option-multipv", type=int, default=argparse.SUPPRESS, help="Opponent Lc0 MultiPV option (0 = leave default)")
+    ap.add_argument("--opp-lc0-option", action="append", default=[], help="Opponent Lc0 UCI option KEY=VALUE (repeatable)")
+    ap.add_argument("--opp-lc0-move-overhead-ms", type=int, default=None, help="Opponent Lc0 MoveOverheadMs UCI option (e.g. 30 for fair vs-Lc0 matches)")
     ap.add_argument("--lc0-backend", default=argparse.SUPPRESS, help="Lc0 backend flag override (default: from base/merged config)")
     ap.add_argument("--lc0-args-csv", default=None)
     ap.add_argument("--lc0-weights", default=argparse.SUPPRESS, help="Lc0 weights override (default: from base/merged config)")
@@ -417,7 +436,18 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="Generate configs/cmd and print effective summary without running CuteChess")
     ap.add_argument("--stage-lake", action="store_true")
     ap.add_argument("--lake-script", default=str(LAKE_SYNC))
-    args = ap.parse_args()
+    raw_argv = sys.argv[1:]
+    norm_argv: list[str] = []
+    i = 0
+    while i < len(raw_argv):
+        # Allow "--lc0-arg --backend=..." as well as "--lc0-arg=--backend=...".
+        if raw_argv[i] == "--lc0-arg" and i + 1 < len(raw_argv):
+            norm_argv.append("--lc0-arg=" + raw_argv[i + 1])
+            i += 2
+            continue
+        norm_argv.append(raw_argv[i])
+        i += 1
+    args = ap.parse_args(norm_argv)
 
     out_dir = HOME / "bench" / "results" / args.name
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -481,14 +511,42 @@ def main() -> int:
     lc0_cfg_threads = pick_arg("lc0_cfg_threads", "engines.lc0", "threads", None)
     lc0_multipv = pick_arg("lc0_multipv", "engines.lc0", "multipv", None)
     lc0_cfg_minibatch = pick_arg("lc0_cfg_minibatch", "engines.lc0", "minibatch_size", None)
+    lc0_cfg_move_overhead_ms = getattr(args, "lc0_cfg_move_overhead_ms", None)
+    lc0_syzygy_dir = getattr(args, "lc0_syzygy_dir", None)
     syzygy_dir = pick_arg("syzygy_dir", "fusion", "syzygy_dir", None)
 
     # Opponent Lc0 settings (historical defaults 2 threads, minibatch 16, MultiPV 1).
     opp_lc0_threads = getattr(args, "lc0_threads", 2)
     opp_lc0_minibatch = getattr(args, "lc0_minibatch", 16)
     opp_lc0_option_multipv = getattr(args, "lc0_option_multipv", 0)
+    opp_lc0_opts: dict[str, str] = {}
 
-    # Resolve Lc0 backend/args/weights preserving base/merged config unless overridden.
+    def set_opp_lc0_opt(k: str, v: str) -> None:
+        for existing in list(opp_lc0_opts.keys()):
+            if existing.lower() == k.lower():
+                del opp_lc0_opts[existing]
+        opp_lc0_opts[k] = str(v)
+
+    if getattr(args, "opp_lc0_move_overhead_ms", None) is not None:
+        set_opp_lc0_opt("MoveOverheadMs", str(args.opp_lc0_move_overhead_ms))
+    for spec in getattr(args, "opp_lc0_option", []):
+        try:
+            k, v = _parse_opp_sf_option(spec)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        set_opp_lc0_opt(k, v)
+    for k, v in opp_lc0_opts.items():
+        if k.lower() == "threads":
+            opp_lc0_threads = _as_int(v, opp_lc0_threads)
+        elif k.lower() == "minibatchsize":
+            opp_lc0_minibatch = _as_int(v, opp_lc0_minibatch)
+        elif k.lower() == "multipv":
+            opp_lc0_option_multipv = _as_int(v, opp_lc0_option_multipv)
+
+    # Resolve internal Lc0 backend/args/weights preserving base/merged config
+    # unless overridden via CLI flags (--lc0-backend, --lc0-weights, --lc0-arg,
+    # --lc0-backend-opts, --lc0-args-csv). Extra args such as --backend-opts are
+    # preserved rather than clobbered.
     base_lc0_args: list[str] = []
     raw_base_args = cfg_val("engines.lc0", "args")
     if raw_base_args:
@@ -507,39 +565,99 @@ def main() -> int:
             base_lc0_weights = ""
 
     base_backend = "onnx-cpu"
+    base_backend_opts: str | None = None
+    base_other_lc0_args: list[str] = []
     for a in base_lc0_args:
         if a.startswith("--backend="):
             base_backend = a.split("=", 1)[1]
-            break
+        elif a.startswith("--backend-opts="):
+            base_backend_opts = a.split("=", 1)[1]
+        elif not a.startswith("--weights"):
+            base_other_lc0_args.append(a)
 
     explicit_lc0_backend = getattr(args, "lc0_backend", None)
     explicit_lc0_weights = getattr(args, "lc0_weights", None)
     if explicit_lc0_weights is not None:
         explicit_lc0_weights = resolve_home_path(str(explicit_lc0_weights))
 
+    cli_lc0_args = [str(x) for x in getattr(args, "lc0_arg", [])]
+    cli_backend: str | None = None
+    cli_backend_opts: str | None = None
+    cli_other_lc0_args: list[str] = []
+    for a in cli_lc0_args:
+        if a.startswith("--backend="):
+            cli_backend = a.split("=", 1)[1]
+        elif a.startswith("--backend-opts="):
+            cli_backend_opts = a.split("=", 1)[1]
+        elif a.startswith("--weights="):
+            explicit_lc0_weights = resolve_home_path(a.split("=", 1)[1])
+        else:
+            cli_other_lc0_args.append(a)
+    if args.lc0_backend_opts:
+        cli_backend_opts = args.lc0_backend_opts
+
     if args.lc0_args_csv:
-        lc0_args = [x.strip() for x in args.lc0_args_csv.split(",") if x.strip()]
-        effective_lc0_weights = explicit_lc0_weights or base_lc0_weights or str(DEFAULT_LC0_WEIGHTS)
-        if not any(a.startswith("--weights") for a in lc0_args):
-            lc0_args.append(f"--weights={effective_lc0_weights}")
-        cfg_lc0_args = list(lc0_args)
-    else:
-        effective_lc0_backend = explicit_lc0_backend if explicit_lc0_backend is not None else base_backend
-        effective_lc0_weights = explicit_lc0_weights or base_lc0_weights or str(DEFAULT_LC0_WEIGHTS)
-        cfg_lc0_args = [f"--backend={effective_lc0_backend}"]
-        if explicit_lc0_backend is None and explicit_lc0_weights is None and base_lc0_args:
-            for a in base_lc0_args:
-                if a.startswith("--backend=") or a.startswith("--weights"):
-                    continue
-                cfg_lc0_args.append(a)
+        # Legacy CSV override (exact raw args list), with CLI --lc0-arg still honored.
+        raw_csv = [x.strip() for x in args.lc0_args_csv.split(",") if x.strip()]
+        csv_backend: str | None = None
+        csv_opts: str | None = None
+        csv_weights: str | None = None
+        csv_other: list[str] = []
+        for a in raw_csv:
+            if a.startswith("--backend="):
+                csv_backend = a.split("=", 1)[1]
+            elif a.startswith("--backend-opts="):
+                csv_opts = a.split("=", 1)[1]
+            elif a.startswith("--weights="):
+                csv_weights = a.split("=", 1)[1]
+            else:
+                csv_other.append(a)
+        effective_lc0_backend = explicit_lc0_backend or cli_backend or csv_backend or "onnx-cpu"
+        effective_backend_opts = cli_backend_opts if cli_backend_opts is not None else csv_opts
+        if effective_lc0_backend != "multiplexing" and cli_backend_opts is None and not args.lc0_backend_opts:
+            effective_backend_opts = None
+        cfg_lc0_args: list[str] = []
+        if explicit_lc0_backend or cli_backend or csv_backend:
+            cfg_lc0_args.append(f"--backend={explicit_lc0_backend or cli_backend or csv_backend}")
+        if effective_backend_opts is not None:
+            cfg_lc0_args.append(f"--backend-opts={effective_backend_opts}")
+        cfg_lc0_args += csv_other
+        cfg_lc0_args += cli_other_lc0_args
+        effective_lc0_weights = (
+            explicit_lc0_weights
+            or (resolve_home_path(csv_weights) if csv_weights else "")
+            or base_lc0_weights
+            or str(DEFAULT_LC0_WEIGHTS)
+        )
         if not any(a.startswith("--weights") for a in cfg_lc0_args):
             cfg_lc0_args.append(f"--weights={effective_lc0_weights}")
-        lc0_args = list(cfg_lc0_args)
-    effective_lc0_weights = explicit_lc0_weights or base_lc0_weights or str(DEFAULT_LC0_WEIGHTS)
-    if args.lc0_args_csv:
-        for a in lc0_args:
-            if a.startswith("--weights="):
-                effective_lc0_weights = a.split("=", 1)[1]
+    else:
+        if explicit_lc0_backend is not None:
+            effective_lc0_backend = explicit_lc0_backend
+        elif cli_backend is not None:
+            effective_lc0_backend = cli_backend
+        elif args.lc0_backend_opts and base_backend != "multiplexing":
+            effective_lc0_backend = "multiplexing"
+        else:
+            effective_lc0_backend = base_backend
+
+        effective_backend_opts: str | None = None
+        if cli_backend_opts is not None:
+            effective_backend_opts = cli_backend_opts
+        elif effective_lc0_backend == "multiplexing":
+            effective_backend_opts = base_backend_opts
+        cfg_lc0_args = [f"--backend={effective_lc0_backend}"]
+        if effective_backend_opts is not None:
+            cfg_lc0_args.append(f"--backend-opts={effective_backend_opts}")
+        cfg_lc0_args += base_other_lc0_args
+        cfg_lc0_args += cli_other_lc0_args
+        effective_lc0_weights = explicit_lc0_weights or base_lc0_weights or str(DEFAULT_LC0_WEIGHTS)
+        if not any(a.startswith("--weights") for a in cfg_lc0_args):
+            cfg_lc0_args.append(f"--weights={effective_lc0_weights}")
+    lc0_args = list(cfg_lc0_args)
+    effective_lc0_backend_opts = next(
+        (a.split("=", 1)[1] for a in lc0_args if a.startswith("--backend-opts=")), None
+    )
 
     # Opponent Stockfish options (fair-match controls).
     opp_sf_threads = args.opp_sf_threads if args.opp_sf_threads is not None else sf_threads
@@ -598,6 +716,8 @@ def main() -> int:
             lc0_threads=lc0_cfg_threads,
             lc0_multipv=lc0_multipv,
             lc0_minibatch=lc0_cfg_minibatch,
+            lc0_move_overhead_ms=lc0_cfg_move_overhead_ms,
+            lc0_syzygy_dir=lc0_syzygy_dir,
             syzygy_dir=syzygy_dir,
             log_all=args.log_all,
         )
@@ -636,6 +756,8 @@ def main() -> int:
             eng_b.append(f"option.SyzygyPath={args.opp_syzygy_dir}")
         if opp_lc0_option_multipv > 0:
             eng_b.append(f"option.MultiPV={opp_lc0_option_multipv}")
+        for k, v in opp_lc0_opts.items():
+            eng_b.append(f"option.{k}={v}")
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
             f"stderr={out_dir / 'maxxen_stderr.log'}",
@@ -674,6 +796,8 @@ def main() -> int:
             cmd.append(f"option.SyzygyPath={args.opp_syzygy_dir}")
         if opp_lc0_option_multipv > 0:
             cmd.append(f"option.MultiPV={opp_lc0_option_multipv}")
+        for k, v in opp_lc0_opts.items():
+            cmd.append(f"option.{k}={v}")
     else:
         cfg_a = out_dir / "maxxen_sf.toml"
         make_config(cfg_a, f"bench/results/{args.name}/stage_a", **mk_kwargs(f"bench/results/{args.name}/stage_a", fusion_mode="stockfish_only", lc0_enabled=False))
@@ -687,6 +811,40 @@ def main() -> int:
             *opp_sf_option_args(),
         ]
 
+    # Optional same-slice paired opening selection: deterministic shuffle and
+    # slice so every profile job in a matchup uses identical openings/colors.
+    effective_book = Path(args.book)
+    book_slice_meta: dict | None = None
+    if args.openings_seed is not None or args.openings_slice_start > 0 or args.openings_slice_count > 0:
+        if not effective_book.is_file():
+            raise SystemExit(f"book not found: {effective_book}")
+        raw_lines = [ln.strip() for ln in effective_book.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        order = list(range(len(raw_lines)))
+        if args.openings_seed is not None:
+            random.Random(args.openings_seed).shuffle(order)
+        ordered_lines = [raw_lines[i] for i in order]
+        slice_count = args.openings_slice_count if args.openings_slice_count > 0 else max(1, (args.games + 1) // 2)
+        slice_start = max(0, args.openings_slice_start)
+        if slice_start + slice_count > len(ordered_lines):
+            raise SystemExit(
+                f"book slice out of range: start={slice_start} count={slice_count} lines={len(ordered_lines)}"
+            )
+        slice_lines = ordered_lines[slice_start:slice_start + slice_count]
+        slice_path = out_dir / "book_slice.epd"
+        slice_path.write_text("\n".join(slice_lines) + "\n", encoding="utf-8")
+        effective_book = slice_path
+        book_slice_meta = {
+            "source_book": str(args.book),
+            "source_sha256": hashlib.sha256(Path(args.book).read_bytes()).hexdigest(),
+            "shuffle_seed": args.openings_seed,
+            "slice_start": slice_start,
+            "slice_count": slice_count,
+            "slice_indices": order[slice_start:slice_start + slice_count],
+            "slice_sha256": hashlib.sha256(slice_path.read_bytes()).hexdigest(),
+            "slice_file": str(slice_path),
+            "slice_fens": [ln.split(";")[0].strip() if ";" in ln else ln.strip() for ln in slice_lines],
+        }
+
     if args.st > 0:
         each_time = ["-each", "proto=uci", f"st={args.st}", f"timemargin={args.timemargin}"]
         tc_label = f"st={args.st}"
@@ -697,7 +855,7 @@ def main() -> int:
         *each_time,
         "-games", str(args.games), "-repeat",
         "-concurrency", str(args.concurrency),
-        "-openings", f"file={args.book}", "format=epd", "order=sequential",
+        "-openings", f"file={effective_book}", "format=epd", "order=sequential",
         "-sprt", f"elo0={args.elo0}", f"elo1={args.elo1}", f"alpha={args.alpha}", f"beta={args.beta}",
         "-pgnout", str(pgn),
     ]
@@ -714,8 +872,12 @@ def main() -> int:
             "cmd": cmd,
             "configs": [str(c) for c in tmp_cfgs],
             "internal_lc0_backend": effective_lc0_backend if not args.lc0_args_csv else next((a.split("=", 1)[1] for a in lc0_args if a.startswith("--backend=")), None),
+            "internal_lc0_backend_opts": effective_lc0_backend_opts,
             "internal_lc0_weights": effective_lc0_weights,
             "lc0_args": lc0_args,
+            "book": str(args.book),
+            "book_used": str(effective_book),
+            "book_slice": book_slice_meta,
             "effective_configs": eff_cfg_summaries,
         }, indent=2), flush=True)
         return 0
@@ -774,9 +936,19 @@ def main() -> int:
         eff_lc0_thr = _as_int(primary_sum.get("engines.lc0", {}).get("threads"), 0) or lc0_cfg_threads
         eff_lc0_mpv = _as_int(primary_sum.get("engines.lc0", {}).get("multipv"), 0) or lc0_multipv
         eff_lc0_mb = _as_int(primary_sum.get("engines.lc0", {}).get("minibatch_size"), 0) or lc0_cfg_minibatch
+        raw_lc0_mo = primary_sum.get("engines.lc0", {}).get("move_overhead_ms")
+        eff_lc0_move_overhead = int(raw_lc0_mo) if raw_lc0_mo is not None and str(raw_lc0_mo).lstrip("-").isdigit() else None
+        eff_lc0_syz = primary_sum.get("engines.lc0", {}).get("syzygy_dir")
+        if eff_lc0_syz is not None and eff_lc0_syz.startswith('"'):
+            try:
+                eff_lc0_syz = json.loads(eff_lc0_syz)
+            except Exception:
+                pass
     else:
         eff_sf_thr = eff_sf_hash = eff_sf_mpv = None
         eff_lc0_thr = eff_lc0_mpv = eff_lc0_mb = None
+        eff_lc0_move_overhead = None
+        eff_lc0_syz = None
     report = {
         "name": args.name,
         "matchup": args.matchup,
@@ -793,6 +965,9 @@ def main() -> int:
         "cmd": cmd,
         "pgn": str(pgn),
         "configs": [str(c) for c in tmp_cfgs],
+        "book": str(args.book),
+        "book_used": str(effective_book),
+        "book_slice": book_slice_meta,
         "fair_match_meta": {
             "base_config": str(base_config),
             "merge_configs": [str(mc) for mc in merge_configs],
@@ -802,7 +977,11 @@ def main() -> int:
             "internal_lc0_threads": eff_lc0_thr,
             "internal_lc0_multipv": eff_lc0_mpv,
             "internal_lc0_minibatch": eff_lc0_mb,
+            "internal_lc0_move_overhead_ms": eff_lc0_move_overhead,
+            "internal_lc0_syzygy_dir": eff_lc0_syz,
+            "internal_lc0_args": lc0_args,
             "internal_lc0_backend": effective_lc0_backend if not args.lc0_args_csv else next((a.split("=", 1)[1] for a in lc0_args if a.startswith("--backend=")), None),
+            "internal_lc0_backend_opts": effective_lc0_backend_opts,
             "internal_lc0_weights": effective_lc0_weights,
             "internal_lc0_exe": str(internal_lc0_exe),
             "opp_lc0_exe": str(opp_lc0_exe),
@@ -813,6 +992,7 @@ def main() -> int:
             "opp_lc0_threads": opp_lc0_threads,
             "opp_lc0_minibatch": opp_lc0_minibatch,
             "opp_lc0_multipv": opp_lc0_option_multipv,
+            "opp_lc0_options": opp_lc0_opts,
             "effective_configs": eff_cfg_summaries,
         },
     }

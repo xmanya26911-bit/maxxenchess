@@ -144,6 +144,11 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.lc0.minibatch_size = 1;
     cfg.lc0.ready_timeout_ms = 120000;
     cfg.lc0.search_grace_ms = 8000;
+    // Lc0 MoveOverheadMs defaults to -1 (unset/compat) so existing configs do
+    // not change UCI option behavior; profiles may opt in (e.g. 30 ms).
+    cfg.lc0.move_overhead_ms = -1;
+    cfg.lc0.syzygy_probe_depth = -1;
+    cfg.lc0.syzygy_50move_rule = -1;
 
     cfg.syzygy_dir = resolvePath(home, "bench/syzygy");
     cfg.syzygy_pieces = 5;
@@ -204,6 +209,8 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["engines.stockfish.ready_timeout_ms"] = static_cast<long long>(cfg.stockfish.ready_timeout_ms);
     kv["engines.stockfish.search_grace_ms"] = static_cast<long long>(cfg.stockfish.search_grace_ms);
     kv["engines.stockfish.eval_file"] = std::string("");
+    kv["engines.stockfish.syzygy_probe_depth"] = static_cast<long long>(-1);
+    kv["engines.stockfish.syzygy_50move_rule"] = static_cast<long long>(-1);
 
     kv["engines.lc0.enabled"] = cfg.lc0.enabled;
     kv["engines.lc0.path"] = std::filesystem::path(cfg.lc0.path).generic_string();
@@ -212,8 +219,12 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["engines.lc0.threads"] = static_cast<long long>(cfg.lc0.threads);
     kv["engines.lc0.multipv"] = static_cast<long long>(cfg.lc0.multipv);
     kv["engines.lc0.minibatch_size"] = static_cast<long long>(cfg.lc0.minibatch_size);
+    kv["engines.lc0.move_overhead_ms"] = static_cast<long long>(cfg.lc0.move_overhead_ms);
     kv["engines.lc0.ready_timeout_ms"] = static_cast<long long>(cfg.lc0.ready_timeout_ms);
     kv["engines.lc0.search_grace_ms"] = static_cast<long long>(cfg.lc0.search_grace_ms);
+    kv["engines.lc0.syzygy_dir"] = std::string("");
+    kv["engines.lc0.syzygy_probe_depth"] = static_cast<long long>(-1);
+    kv["engines.lc0.syzygy_50move_rule"] = static_cast<long long>(-1);
 
     kv["fusion.mode"] = cfg.fusion.mode;
     kv["fusion.disagreement_eval_gap_cp"] = static_cast<long long>(cfg.fusion.disagreementEvalGapCp);
@@ -348,6 +359,8 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getInt("engines.stockfish.search_grace_ms", cfg.stockfish.search_grace_ms);
     getString("engines.stockfish.eval_file", sfEval);
     cfg.stockfish.eval_file = resolveOptionalPath(home, sfEval);
+    getInt("engines.stockfish.syzygy_probe_depth", cfg.stockfish.syzygy_probe_depth);
+    getInt("engines.stockfish.syzygy_50move_rule", cfg.stockfish.syzygy_50move_rule);
 
     // Lc0
     getBool("engines.lc0.enabled", cfg.lc0.enabled);
@@ -363,8 +376,14 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getInt("engines.lc0.threads", cfg.lc0.threads);
     getInt("engines.lc0.multipv", cfg.lc0.multipv);
     getInt("engines.lc0.minibatch_size", cfg.lc0.minibatch_size);
+    getInt("engines.lc0.move_overhead_ms", cfg.lc0.move_overhead_ms);
     getInt("engines.lc0.ready_timeout_ms", cfg.lc0.ready_timeout_ms);
     getInt("engines.lc0.search_grace_ms", cfg.lc0.search_grace_ms);
+    std::string lcSyzDir;
+    getString("engines.lc0.syzygy_dir", lcSyzDir);
+    cfg.lc0.syzygy_dir = resolveOptionalPath(home, lcSyzDir);
+    getInt("engines.lc0.syzygy_probe_depth", cfg.lc0.syzygy_probe_depth);
+    getInt("engines.lc0.syzygy_50move_rule", cfg.lc0.syzygy_50move_rule);
 
     // Fusion
     getString("fusion.mode", cfg.fusion.mode);

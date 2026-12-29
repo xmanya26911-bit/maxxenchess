@@ -1,0 +1,404 @@
+#include "maxxen/config.hpp"
+#include "maxxen/uci_engine.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
+using namespace maxxen;
+
+namespace {
+
+int gChecks = 0;
+
+void check(bool cond, const std::string& what) {
+    ++gChecks;
+    if (!cond) {
+        std::cerr << "FAIL: " << what << std::endl;
+        std::exit(1);
+    }
+}
+
+bool endsWith(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+std::string genericPath(const std::string& p) {
+    return std::filesystem::path(p).generic_string();
+}
+
+bool containsLine(const std::vector<std::string>& lines, const std::string& expected) {
+    return std::find(lines.begin(), lines.end(), expected) != lines.end();
+}
+
+bool hasPrefix(const std::vector<std::string>& lines, const std::string& prefix) {
+    for (const auto& l : lines) {
+        if (l.rfind(prefix, 0) == 0) return true;
+    }
+    return false;
+}
+
+int runMockUci(int argc, char** argv) {
+    std::string engine = "lc0";
+    std::string logPath;
+    bool syzygyExtras = false;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--engine" && i + 1 < argc) engine = argv[++i];
+        else if (a == "--log" && i + 1 < argc) logPath = argv[++i];
+        else if (a == "--syzygy-extras") syzygyExtras = true;
+    }
+    std::ofstream log(logPath, std::ios::app);
+    if (log) {
+        for (int i = 1; i < argc; ++i) {
+            log << "ARG: " << argv[i] << "\n";
+        }
+        log.flush();
+    }
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "uci") {
+            std::cout << "id name MockUci\n";
+            std::cout << "id author Test\n";
+            std::cout << "option name Threads type spin default 1 min 1 max 128\n";
+            std::cout << "option name MultiPV type spin default 1 min 1 max 500\n";
+            std::cout << "option name MinibatchSize type spin default 0 min 0 max 1024\n";
+            std::cout << "option name SyzygyPath type string default \n";
+            if (engine == "sf") {
+                std::cout << "option name Hash type spin default 16 min 1 max 4096\n";
+                std::cout << "option name Move Overhead type spin default 30 min 0 max 5000\n";
+                std::cout << "option name UCI_ShowWDL type check default false\n";
+                std::cout << "option name EvalFile type string default \n";
+                std::cout << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n";
+            } else {
+                std::cout << "option name MoveOverheadMs type spin default 200 min 0 max 100000000\n";
+                std::cout << "option name ScoreType type combo default centipawn var centipawn var Q\n";
+            }
+            if (syzygyExtras) {
+                std::cout << "option name SyzygyProbeDepth type spin default 1 min 0 max 100\n";
+                std::cout << "option name Syzygy50MoveRule type check default true\n";
+            }
+            std::cout << "uciok\n" << std::flush;
+        } else if (line.rfind("setoption ", 0) == 0) {
+            if (log) {
+                log << line << "\n";
+                log.flush();
+            }
+        } else if (line == "isready") {
+            std::cout << "readyok\n" << std::flush;
+        } else if (line == "quit") {
+            break;
+        }
+    }
+    return 0;
+}
+
+std::vector<std::string> readLog(const std::filesystem::path& p) {
+    std::vector<std::string> out;
+    std::ifstream in(p);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        out.push_back(line);
+    }
+    return out;
+}
+
+EngineConfig makeMockCfg(const std::filesystem::path& exe, const std::string& engine,
+                         const std::filesystem::path& logPath, bool syzygyExtras = false) {
+    EngineConfig cfg;
+    cfg.name = engine;
+    cfg.enabled = true;
+    cfg.path = exe.string();
+    cfg.args = {"--mock-uci", "--engine", engine, "--log", logPath.string()};
+    if (syzygyExtras) cfg.args.push_back("--syzygy-extras");
+    cfg.weights.clear();
+    cfg.threads = 2;
+    cfg.hash_mb = 128;
+    cfg.multipv = 3;
+    cfg.minibatch_size = 16;
+    cfg.move_overhead_ms = -1;
+    cfg.ready_timeout_ms = 5000;
+    cfg.search_grace_ms = 500;
+    cfg.syzygy_dir.clear();
+    cfg.syzygy_pieces = 5;
+    cfg.syzygy_probe_depth = -1;
+    cfg.syzygy_50move_rule = -1;
+    return cfg;
+}
+
+void runStartAndCheck(const EngineConfig& cfg, const std::filesystem::path& logPath,
+                      const std::string& engineName, const std::string& home,
+                      const std::vector<std::string>& mustHave,
+                      const std::vector<std::string>& mustNotHave,
+                      const std::vector<std::string>& mustHaveArgPrefix) {
+    std::filesystem::remove(logPath);
+    UciEngine eng(engineName);
+    std::string err;
+    bool ok = eng.start(cfg, home, err);
+    check(ok, engineName + " mock UCI start failed: " + err);
+    auto lines = readLog(logPath);
+    for (const auto& m : mustHave) {
+        check(containsLine(lines, m), engineName + " missing option line: " + m);
+    }
+    for (const auto& m : mustNotHave) {
+        check(!containsLine(lines, m), engineName + " unexpected option line: " + m);
+    }
+    for (const auto& p : mustHaveArgPrefix) {
+        check(hasPrefix(lines, p), engineName + " missing received arg: " + p);
+    }
+    eng.shutdown();
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "--mock-uci") {
+        return runMockUci(argc, argv);
+    }
+
+    const std::filesystem::path exe = std::filesystem::weakly_canonical(argv[0]);
+    // Locate repo root from build/ binary location or cwd.
+    std::filesystem::path root = std::filesystem::current_path();
+    if (std::filesystem::exists(root / "build") && std::filesystem::exists(root / "config" / "maxxen.toml")) {
+        // already root
+    } else if (std::filesystem::exists(exe.parent_path().parent_path() / "config" / "maxxen.toml")) {
+        root = exe.parent_path().parent_path();
+    }
+    const std::string home = root.string();
+    check(std::filesystem::exists(root / "config" / "maxxen.toml"), "repo root/config/maxxen.toml not found");
+
+    // 1) Existing CPU/M4 config remains backwards-compatible: Lc0 MoveOverheadMs
+    //    and SyzygyPath are NOT opted in by default.
+    {
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig((root / "config" / "maxxen.toml").string(), home, found, err);
+        check(found && err.empty(), "load config/maxxen.toml");
+        check(cfg.lc0.move_overhead_ms == -1, "maxxen.toml lc0.move_overhead_ms default must be -1 (compat)");
+        check(cfg.lc0.syzygy_dir.empty(), "maxxen.toml lc0.syzygy_dir default must be empty (compat)");
+        check(cfg.lc0.syzygy_probe_depth == -1, "maxxen.toml lc0.syzygy_probe_depth default -1");
+        check(cfg.lc0.syzygy_50move_rule == -1, "maxxen.toml lc0.syzygy_50move_rule default -1");
+        check(cfg.lc0.args.size() == 1 && cfg.lc0.args[0] == "--backend=onnx-cpu", "maxxen.toml lc0 args");
+        check(cfg.lc0.threads == 2 && cfg.lc0.multipv == 3 && cfg.lc0.minibatch_size == 1, "maxxen.toml lc0 tuning");
+        check(cfg.stockfish.threads == 4 && cfg.stockfish.hash_mb == 512 && cfg.stockfish.multipv == 5,
+              "maxxen.toml stockfish tuning");
+        check(!cfg.stockfish.syzygy_dir.empty() && endsWith(genericPath(cfg.stockfish.syzygy_dir), "bench/syzygy"),
+              "maxxen.toml stockfish syzygy unchanged");
+        check(cfg.fusion.wSfOpening == 0.50 && cfg.fusion.wLc0Middlegame == 0.60 &&
+                  cfg.fusion.wSfTactical == 0.80 && cfg.fusion.wLc0Endgame == 0.30,
+              "maxxen.toml fusion weights unchanged");
+        check(cfg.fusion.rankerWeight == 0.25 &&
+                  endsWith(genericPath(cfg.fusion.rankerModelPath), "models/maxxen1.0.0.ranker"),
+              "maxxen.toml ranker model/weight unchanged");
+        check(!cfg.fusion.sfMpv1Compat && cfg.fusion.sfMpv1TrustPenalty == 0.0 && cfg.fusion.sfMpv1TrustCp == 100,
+              "maxxen.toml MPV1 compat defaults unchanged");
+    }
+
+    // 2) GPU M6 profile also keeps Lc0 MoveOverheadMs/SyzygyPath unset unless opted in.
+    {
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig((root / "config" / "maxxen_gpu.toml").string(), home, found, err);
+        check(found && err.empty(), "load config/maxxen_gpu.toml");
+        check(cfg.lc0.move_overhead_ms == -1, "maxxen_gpu.toml lc0.move_overhead_ms default must be -1 (compat)");
+        check(cfg.lc0.syzygy_dir.empty(), "maxxen_gpu.toml lc0.syzygy_dir default must be empty (compat)");
+        check(cfg.lc0.args.size() == 1 && cfg.lc0.args[0] == "--backend=cuda-fp16", "maxxen_gpu.toml lc0 args");
+        check(cfg.lc0.threads == 2 && cfg.lc0.multipv == 3 && cfg.lc0.minibatch_size == 16,
+              "maxxen_gpu.toml lc0 tuning");
+        check(cfg.lc0.search_grace_ms == 25000, "maxxen_gpu.toml lc0 search grace");
+        check(cfg.fusion.wSfMiddlegame == 0.40 && cfg.fusion.wLc0Middlegame == 0.60,
+              "maxxen_gpu.toml fusion weights unchanged");
+        check(endsWith(genericPath(cfg.fusion.rankerModelPath), "models/maxxen1.0.0.deep_bt4.ranker"),
+              "maxxen_gpu.toml deep ranker unchanged");
+    }
+
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() /
+        ("maxxen_cfg_uci_test_" +
+         std::to_string(
+#ifdef _WIN32
+             _getpid()
+#else
+             ::getpid()
+#endif
+             ));
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir / "syzygy_dummy");
+    const std::string dummySyzygy = (tmpDir / "syzygy_dummy").string();
+    const std::string dummySyzygyToml = (tmpDir / "syzygy_dummy").generic_string();
+
+    // 3) Multiplexing args (with spaces/commas/parentheses), move_overhead_ms and
+    //    Lc0 SyzygyPath parse independently of fusion.syzygy_dir/stockfish.
+    {
+        const std::filesystem::path cfgPath = tmpDir / "mux.toml";
+        {
+            std::ofstream out(cfgPath);
+            out << "[identity]\nname = \"MAXXEN test\"\n\n";
+            out << "[engine]\nprimary = \"stockfish\"\nmove_overhead_ms = 30\n\n";
+            out << "[engines.stockfish]\nenabled = true\npath = \"sf\"\nargs = []\nthreads = 2\n"
+                   "hash_mb = 128\nmultipv = 2\nmove_overhead_ms = 30\n\n";
+            out << "[engines.lc0]\nenabled = true\npath = \"lc0\"\n"
+                   "args = [\"--backend=multiplexing\", "
+                   "\"--backend-opts=a(backend=cuda-fp16, gpu=0), b(backend=cuda-fp16, gpu=1)\", "
+                   "\"--weights=foo.pb.gz\"]\n"
+                   "weights = \"engines/lc0/foo.pb.gz\"\nthreads = 2\nmultipv = 2\n"
+                   "minibatch_size = 16\nmove_overhead_ms = 30\n"
+                   "syzygy_dir = \"" << dummySyzygyToml << "\"\n"
+                   "syzygy_probe_depth = 2\nsyzygy_50move_rule = 0\n\n";
+            out << "[fusion]\nmode = \"hybrid\"\nsyzygy_dir = \"bench/syzygy\"\nsyzygy_pieces = 4\n"
+                   "w_sf_opening = 0.50\nw_lc0_opening = 0.50\n"
+                   "w_sf_middlegame = 0.40\nw_lc0_middlegame = 0.60\n"
+                   "w_sf_tactical = 0.80\nw_lc0_tactical = 0.20\n"
+                   "w_sf_endgame = 0.70\nw_lc0_endgame = 0.30\n\n";
+            out << "[ranker]\nenabled = true\nweight_ranker = 0.25\n";
+        }
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig(cfgPath.string(), home, found, err);
+        check(found && err.empty(), "load mux overlay config");
+        check(cfg.lc0.move_overhead_ms == 30, "mux lc0.move_overhead_ms parsed");
+        check(cfg.lc0.args.size() == 3, "mux lc0 args size");
+        check(cfg.lc0.args[0] == "--backend=multiplexing", "mux backend arg");
+        check(cfg.lc0.args[1] == "--backend-opts=a(backend=cuda-fp16, gpu=0), b(backend=cuda-fp16, gpu=1)",
+              "mux backend-opts arg with spaces preserved");
+        check(cfg.lc0.args[2] == "--weights=foo.pb.gz", "mux weights arg preserved");
+        check(cfg.lc0.syzygy_dir == std::filesystem::weakly_canonical(tmpDir / "syzygy_dummy").string(),
+              "lc0 syzygy_dir resolved");
+        check(cfg.lc0.syzygy_probe_depth == 2 && cfg.lc0.syzygy_50move_rule == 0,
+              "lc0 optional syzygy keys parsed");
+        check(cfg.stockfish.syzygy_dir == cfg.syzygy_dir && cfg.syzygy_pieces == 4,
+              "stockfish/fusion syzygy still coupled");
+        check(cfg.lc0.syzygy_dir != cfg.syzygy_dir, "lc0 syzygy independent from fusion");
+    }
+
+    // 4) Mock UCI: Lc0 compat defaults (move_overhead=-1, no syzygy) -> no
+    //    MoveOverheadMs / SyzygyPath sent; argv with spaces arrives as one token.
+    {
+        auto logPath = tmpDir / "mock_lc0_compat.log";
+        EngineConfig cfg = makeMockCfg(exe, "lc0", logPath);
+        cfg.args.push_back("--backend-opts=a(backend=cuda-fp16, gpu=0), b(backend=cuda-fp16, gpu=1)");
+        runStartAndCheck(
+            cfg, logPath, "lc0", home,
+            {"ARG: --mock-uci",
+             "ARG: --backend-opts=a(backend=cuda-fp16, gpu=0), b(backend=cuda-fp16, gpu=1)",
+             "setoption name Threads value 2",
+             "setoption name MultiPV value 3",
+             "setoption name MinibatchSize value 16",
+             "setoption name ScoreType value centipawn"},
+            {"setoption name MoveOverheadMs value 30",
+             "setoption name SyzygyPath value " + dummySyzygy,
+             "setoption name SyzygyProbeLimit value 5",
+             "setoption name Hash value 128",
+             "setoption name Move Overhead value -1"},
+            {"ARG: --backend-opts=a(backend=cuda-fp16, gpu=0), b(backend=cuda-fp16, gpu=1)"});
+    }
+
+    // 5) Mock UCI: Lc0 opt-in MoveOverheadMs=30 + SyzygyPath when dir exists;
+    //    unsupported SyzygyProbeLimit/ProbeDepth/50MoveRule must be filtered out.
+    {
+        auto logPath = tmpDir / "mock_lc0_optin.log";
+        EngineConfig cfg = makeMockCfg(exe, "lc0", logPath);
+        cfg.move_overhead_ms = 30;
+        cfg.syzygy_dir = dummySyzygy;
+        cfg.syzygy_pieces = 5;
+        cfg.syzygy_probe_depth = -1;
+        cfg.syzygy_50move_rule = -1;
+        runStartAndCheck(
+            cfg, logPath, "lc0", home,
+            {"setoption name MoveOverheadMs value 30",
+             "setoption name SyzygyPath value " + dummySyzygy},
+            {"setoption name SyzygyProbeLimit value 5",
+             "setoption name SyzygyProbeDepth value 2",
+             "setoption name Syzygy50MoveRule value false"},
+            {});
+    }
+
+    // 6) Mock UCI: when Lc0 advertises optional Syzygy extras, they are sent.
+    {
+        auto logPath = tmpDir / "mock_lc0_syzygy_extras.log";
+        EngineConfig cfg = makeMockCfg(exe, "lc0", logPath, /*syzygyExtras=*/true);
+        cfg.move_overhead_ms = 30;
+        cfg.syzygy_dir = dummySyzygy;
+        cfg.syzygy_pieces = 4;
+        cfg.syzygy_probe_depth = 2;
+        cfg.syzygy_50move_rule = 0;
+        runStartAndCheck(
+            cfg, logPath, "lc0", home,
+            {"setoption name MoveOverheadMs value 30",
+             "setoption name SyzygyPath value " + dummySyzygy,
+             "setoption name SyzygyProbeDepth value 2",
+             "setoption name Syzygy50MoveRule value false"},
+            {"setoption name SyzygyProbeLimit value 4"},
+            {});
+    }
+
+    // 7) Mock UCI: nonexistent Lc0 syzygy dir -> no SyzygyPath sent.
+    {
+        auto logPath = tmpDir / "mock_lc0_missing_syzygy.log";
+        EngineConfig cfg = makeMockCfg(exe, "lc0", logPath);
+        cfg.move_overhead_ms = 30;
+        cfg.syzygy_dir = (tmpDir / "does_not_exist").string();
+        runStartAndCheck(
+            cfg, logPath, "lc0", home,
+            {"setoption name MoveOverheadMs value 30"},
+            {"setoption name SyzygyPath value " + cfg.syzygy_dir},
+            {});
+    }
+
+    // 8) Mock UCI: Stockfish path behavior preserved (Move Overhead 30,
+    //    SyzygyPath + SyzygyProbeLimit 5, optional extras only when set).
+    {
+        auto logPath = tmpDir / "mock_sf.log";
+        EngineConfig cfg = makeMockCfg(exe, "sf", logPath);
+        cfg.move_overhead_ms = 30;
+        cfg.hash_mb = 128;
+        cfg.multipv = 5;
+        cfg.syzygy_dir = dummySyzygy;
+        cfg.syzygy_pieces = 5;
+        runStartAndCheck(
+            cfg, logPath, "stockfish", home,
+            {"setoption name Threads value 2",
+             "setoption name Hash value 128",
+             "setoption name MultiPV value 5",
+             "setoption name Move Overhead value 30",
+             "setoption name UCI_ShowWDL value true",
+             "setoption name SyzygyPath value " + dummySyzygy,
+             "setoption name SyzygyProbeLimit value 5"},
+            {"setoption name SyzygyProbeDepth value 2",
+             "setoption name Syzygy50MoveRule value false",
+             "setoption name MoveOverheadMs value 30"},
+            {});
+
+        auto logPath2 = tmpDir / "mock_sf_extras.log";
+        EngineConfig cfg2 = makeMockCfg(exe, "sf", logPath2, /*syzygyExtras=*/true);
+        cfg2.move_overhead_ms = -1;
+        cfg2.syzygy_dir = dummySyzygy;
+        cfg2.syzygy_pieces = 5;
+        cfg2.syzygy_probe_depth = 2;
+        cfg2.syzygy_50move_rule = 0;
+        runStartAndCheck(
+            cfg2, logPath2, "stockfish", home,
+            {"setoption name SyzygyPath value " + dummySyzygy,
+             "setoption name SyzygyProbeDepth value 2",
+             "setoption name Syzygy50MoveRule value false"},
+            {"setoption name Move Overhead value -1"},
+            {});
+    }
+
+    std::filesystem::remove_all(tmpDir, ec);
+    std::cout << "CONFIG_UCI_UNIT_TESTS_PASS checks=" << gChecks << std::endl;
+    return 0;
+}
