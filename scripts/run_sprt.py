@@ -32,6 +32,8 @@ SUMMARY_KEYS = {
     ("engine", "primary"),
     ("engine", "move_overhead_ms"),
     ("engines.stockfish", "enabled"),
+    ("engines.stockfish", "path"),
+    ("engines.stockfish", "eval_file"),
     ("engines.stockfish", "threads"),
     ("engines.stockfish", "hash_mb"),
     ("engines.stockfish", "multipv"),
@@ -201,6 +203,7 @@ def make_config(
     sf_threads: int | None = None,
     sf_hash: int | None = None,
     sf_path: str | None = None,
+    sf_eval_file: str | None = None,
     lc0_path: str | None = None,
     lc0_args: list[str] | None = None,
     lc0_weights: str | None = None,
@@ -249,6 +252,8 @@ def make_config(
         txt = set_section_key(txt, "engines.stockfish", "multipv", str(sf_multipv))
     if sf_path is not None:
         txt = set_section_key(txt, "engines.stockfish", "path", json.dumps(sf_path))
+    if sf_eval_file is not None:
+        txt = set_section_key(txt, "engines.stockfish", "eval_file", json.dumps(sf_eval_file))
     if lc0_path is not None:
         txt = set_section_key(txt, "engines.lc0", "path", json.dumps(lc0_path))
     if lc0_args is not None:
@@ -435,6 +440,8 @@ def main() -> int:
     ap.add_argument("--cutechess", default=str(CUTECHESS))
     ap.add_argument("--maxxen-exe", default=str(MAXXEN_EXE))
     ap.add_argument("--sf-exe", default=str(SF_EXE))
+    ap.add_argument("--internal-sf-exe", default=None, help="Optional separate Stockfish binary/wrapper for internal Maxxen SF (e.g. SF dev); --sf-exe remains opponent")
+    ap.add_argument("--sf-eval-file", default=None, help="Optional NNUE EvalFile path for internal Maxxen Stockfish (e.g. nn-36f9fbc7c134.nnue)")
     ap.add_argument("--lc0-exe", default=str(LC0_EXE))
     ap.add_argument("--internal-lc0-exe", default=None, help="Optional separate Lc0 binary/wrapper for internal Maxxen Lc0 (e.g. CUDA_VISIBLE_DEVICES=0 wrapper)")
     ap.add_argument("--opp-lc0-exe", default=None, help="Optional separate Lc0 binary/wrapper for opponent Lc0 (e.g. CUDA_VISIBLE_DEVICES=1 wrapper)")
@@ -708,6 +715,37 @@ def main() -> int:
 
     maxxen_exe = Path(args.maxxen_exe)
     sf_exe = Path(args.sf_exe)
+    # Internal Stockfish binary resolution:
+    #  1) --internal-sf-exe CLI flag (e.g. Stockfish dev) wins;
+    #  2) otherwise an explicit engines.stockfish.path in a --merge-config
+    #     overlay is honored (not clobbered by --sf-exe);
+    #  3) otherwise historical default --sf-exe.
+    # --sf-exe always remains the opponent Stockfish binary.
+    merge_profile_sf_path: str | None = None
+    for mc in merge_configs:
+        try:
+            mkv = parse_toml_kv(mc.read_text(encoding="utf-8"))
+        except Exception:
+            mkv = {}
+        raw_p = mkv.get(("engines.stockfish", "path"))
+        if raw_p:
+            raw_p = raw_p.strip()
+            if raw_p.startswith('"'):
+                try:
+                    merge_profile_sf_path = resolve_home_path(json.loads(raw_p))
+                except Exception:
+                    pass
+            else:
+                merge_profile_sf_path = resolve_home_path(raw_p)
+    if getattr(args, "internal_sf_exe", None):
+        internal_sf_exe = Path(resolve_home_path(str(args.internal_sf_exe)))
+    elif merge_profile_sf_path:
+        internal_sf_exe = Path(merge_profile_sf_path)
+    else:
+        internal_sf_exe = sf_exe
+    sf_eval_file_effective: str | None = None
+    if getattr(args, "sf_eval_file", None):
+        sf_eval_file_effective = resolve_home_path(str(args.sf_eval_file))
     lc0_exe = Path(args.lc0_exe)
     internal_lc0_exe = Path(args.internal_lc0_exe) if args.internal_lc0_exe else lc0_exe
     opp_lc0_exe = Path(args.opp_lc0_exe) if args.opp_lc0_exe else lc0_exe
@@ -726,7 +764,8 @@ def main() -> int:
             sf_threads=sf_threads,
             sf_hash=sf_hash,
             sf_multipv=sf_multipv,
-            sf_path=str(sf_exe),
+            sf_path=str(internal_sf_exe),
+            sf_eval_file=sf_eval_file_effective,
             lc0_path=str(internal_lc0_exe),
             lc0_args=cfg_lc0_args,
             lc0_weights=effective_lc0_weights,
@@ -881,6 +920,14 @@ def main() -> int:
 
     if args.dry_run:
         eff_cfg_summaries = {c.name: effective_config_summary(c) for c in tmp_cfgs}
+        dry_sf_eval = sf_eval_file_effective
+        if dry_sf_eval is None and eff_cfg_summaries:
+            raw_ev = next(iter(eff_cfg_summaries.values())).get("engines.stockfish", {}).get("eval_file")
+            if raw_ev and raw_ev != '""':
+                try:
+                    dry_sf_eval = json.loads(raw_ev) if raw_ev.startswith('"') else raw_ev
+                except Exception:
+                    dry_sf_eval = raw_ev
         print(json.dumps({
             "name": args.name,
             "matchup": args.matchup,
@@ -888,6 +935,9 @@ def main() -> int:
             "tc": f"st={args.st}" if args.st > 0 else args.tc,
             "cmd": cmd,
             "configs": [str(c) for c in tmp_cfgs],
+            "internal_sf_exe": str(internal_sf_exe),
+            "internal_sf_eval_file": dry_sf_eval,
+            "opponent_sf_exe": str(sf_exe),
             "internal_lc0_backend": effective_lc0_backend if not args.lc0_args_csv else next((a.split("=", 1)[1] for a in lc0_args if a.startswith("--backend=")), None),
             "internal_lc0_backend_opts": effective_lc0_backend_opts,
             "internal_lc0_weights": effective_lc0_weights,
@@ -945,6 +995,24 @@ def main() -> int:
               else ("MaxxenSF" if args.matchup == "sf_baseline" else "Stockfish19"))
     )
     eff_cfg_summaries = {c.name: effective_config_summary(c) for c in tmp_cfgs}
+    internal_sf_sha: str | None = None
+    try:
+        if Path(internal_sf_exe).is_file():
+            h = hashlib.sha256()
+            with Path(internal_sf_exe).open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            internal_sf_sha = h.hexdigest()
+    except Exception:
+        internal_sf_sha = None
+    eff_sf_eval = sf_eval_file_effective
+    if eff_sf_eval is None and eff_cfg_summaries:
+        raw_ev = next(iter(eff_cfg_summaries.values())).get("engines.stockfish", {}).get("eval_file")
+        if raw_ev and raw_ev != '""':
+            try:
+                eff_sf_eval = json.loads(raw_ev) if raw_ev.startswith('"') else raw_ev
+            except Exception:
+                eff_sf_eval = raw_ev
     if eff_cfg_summaries:
         primary_sum = next(iter(eff_cfg_summaries.values()))
         eff_sf_thr = _as_int(primary_sum.get("engines.stockfish", {}).get("threads") or str(sf_threads), sf_threads)
@@ -991,6 +1059,10 @@ def main() -> int:
             "internal_sf_threads": eff_sf_thr,
             "internal_sf_hash_mb": eff_sf_hash,
             "internal_sf_multipv": eff_sf_mpv,
+            "internal_sf_exe": str(internal_sf_exe),
+            "internal_sf_exe_sha256": internal_sf_sha,
+            "internal_sf_eval_file": eff_sf_eval,
+            "opponent_sf_exe": str(sf_exe),
             "internal_lc0_threads": eff_lc0_thr,
             "internal_lc0_multipv": eff_lc0_mpv,
             "internal_lc0_minibatch": eff_lc0_mb,

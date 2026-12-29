@@ -323,6 +323,66 @@ def main() -> int:
         eff_l = dl["effective_configs"]["maxxen_a.toml"]
         check(eff_l["ranker"]["enabled"] == "false", "--no-ranker alias disables ranker")
         check(eff_l["engines.lc0"]["enabled"] == "false", "--no-ranker keeps SF-only lc0 disabled")
+
+        # 4H) v12 SF dev support: --internal-sf-exe, --sf-eval-file, profile path
+        #     override honored without clobbering opponent --sf-exe.
+        dev_win = ROOT / "stage" / "sf_dev_20261229" / "win" / "stockfish" / "stockfish-windows-x86-64-universal.exe"
+        dev_linux = ROOT / "stage" / "sf_dev_20261229" / "linux" / "stockfish" / "stockfish-linux-x86-64-universal"
+        dev_nnue = ROOT / "stage" / "sf_dev_20261229" / "nn-36f9fbc7c134.nnue"
+        check(dev_win.is_file() and dev_nnue.is_file(), "SF dev assets present locally")
+        sf_opp = str(rs.SF_EXE)
+
+        name_m = "_test_v12_sfdev_profile_path"
+        created.append(ROOT / "bench" / "results" / name_m)
+        dm = dry_run([
+            "--name", name_m, "--matchup", "maxxen_vs_sf", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_sf.toml"),
+            "--merge-config", str(ROOT / "stage" / "opt" / "profiles" / "v12_sfdev_eq4t512.toml"),
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512", "--opp-sf-option", "MultiPV=1",
+            "--syzygy-dir", "", "--opp-syzygy-dir", "",
+        ])
+        eff_m = dm["effective_configs"]["maxxen_a.toml"]
+        path_m = Path(json.loads(eff_m["engines.stockfish"]["path"]))
+        check(path_m.resolve() == dev_win.resolve(), f"merge profile SF path honored: {path_m}")
+        check(Path(dm["internal_sf_exe"]).resolve() == dev_win.resolve(), "dry_run internal_sf_exe = profile dev")
+        check(any(str(rs.SF_EXE) in str(x) for x in dm["cmd"]), "opponent cmd remains --sf-exe SF19")
+        check(eff_m["engines.lc0"]["enabled"] == "false" and eff_m["ranker"]["enabled"] == "false",
+              "v12 pure dev profile lc0/ranker off")
+        check(eff_m["fusion"]["syzygy_dir"] == '""', "v12 pure dev profile syzygy off")
+
+        name_n = "_test_v12_internal_sf_override"
+        created.append(ROOT / "bench" / "results" / name_n)
+        dn = dry_run([
+            "--name", name_n, "--matchup", "maxxen_vs_sf", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_sf.toml"),
+            "--merge-config", str(ROOT / "stage" / "opt" / "profiles" / "v12_sfdev_eq4t512.toml"),
+            "--internal-sf-exe", str(dev_linux),
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512",
+        ])
+        eff_n = dn["effective_configs"]["maxxen_a.toml"]
+        path_n = Path(json.loads(eff_n["engines.stockfish"]["path"]))
+        check(path_n.resolve() == dev_linux.resolve(), f"--internal-sf-exe overrides profile path: {path_n}")
+        check(any(str(rs.SF_EXE) in str(x) for x in dn["cmd"]), "--internal-sf-exe leaves opponent SF19")
+        check(not any(str(dev_linux) in str(x) for x in dn["cmd"]), "opponent cmd not dev internal exe")
+
+        name_o = "_test_v12_sf_eval_file"
+        created.append(ROOT / "bench" / "results" / name_o)
+        do = dry_run([
+            "--name", name_o, "--matchup", "maxxen_vs_sf", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_sf.toml"),
+            "--merge-config", str(ROOT / "stage" / "opt" / "profiles" / "v12_sfdev_eq4t512.toml"),
+            "--internal-sf-exe", str(dev_win),
+            "--sf-eval-file", str(dev_nnue),
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512",
+        ])
+        eff_o = do["effective_configs"]["maxxen_a.toml"]
+        check(Path(json.loads(eff_o["engines.stockfish"]["eval_file"])).resolve() == dev_nnue.resolve(),
+              "sf-eval-file sets engines.stockfish.eval_file")
+        check(Path(do["internal_sf_eval_file"]).resolve() == dev_nnue.resolve(),
+              "dry_run internal_sf_eval_file resolved")
     finally:
         for p in created:
             shutil.rmtree(p, ignore_errors=True)
