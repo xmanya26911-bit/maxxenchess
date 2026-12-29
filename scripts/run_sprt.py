@@ -37,6 +37,10 @@ SUMMARY_KEYS = {
     ("engines.stockfish", "multipv"),
     ("engines.stockfish", "move_overhead_ms"),
     ("engines.stockfish", "search_grace_ms"),
+    ("engines.stockfish", "syzygy_dir"),
+    ("engines.stockfish", "syzygy_pieces"),
+    ("engines.stockfish", "syzygy_probe_depth"),
+    ("engines.stockfish", "syzygy_50move_rule"),
     ("engines.lc0", "enabled"),
     ("engines.lc0", "args"),
     ("engines.lc0", "weights"),
@@ -47,6 +51,8 @@ SUMMARY_KEYS = {
     ("engines.lc0", "ready_timeout_ms"),
     ("engines.lc0", "search_grace_ms"),
     ("engines.lc0", "syzygy_dir"),
+    ("engines.lc0", "syzygy_probe_depth"),
+    ("engines.lc0", "syzygy_50move_rule"),
     ("fusion", "mode"),
     ("fusion", "disagreement_eval_gap_cp"),
     ("fusion", "consensus_early_stop"),
@@ -395,8 +401,12 @@ def main() -> int:
     ap.add_argument("--alpha", type=float, default=0.05)
     ap.add_argument("--beta", type=float, default=0.05)
     ap.add_argument("--fusion-mode", default=argparse.SUPPRESS)
+    ap.add_argument("--lc0-enabled", action="store_true", default=argparse.SUPPRESS, help="Enable internal Maxxen Lc0")
+    ap.add_argument("--no-lc0-enabled", action="store_false", dest="lc0_enabled", default=argparse.SUPPRESS, help="Disable internal Maxxen Lc0 (SF-only hybrid fusion)")
+    ap.add_argument("--sf-only", action="store_true", help="SF-only hybrid run: disable internal Lc0 while keeping fusion/ranker/Syzygy (unless --fusion-mode stockfish_only)")
     ap.add_argument("--ranker-enabled", action="store_true", default=argparse.SUPPRESS)
     ap.add_argument("--no-ranker-enabled", action="store_false", dest="ranker_enabled", default=argparse.SUPPRESS)
+    ap.add_argument("--no-ranker", action="store_false", dest="ranker_enabled", default=argparse.SUPPRESS, help="Alias for --no-ranker-enabled (valid with SF-only/ranker-off profiles)")
     ap.add_argument("--ranker-weight", type=float, default=argparse.SUPPRESS)
     ap.add_argument("--ranker-threshold", type=float, default=argparse.SUPPRESS)
     ap.add_argument("--ranker-model", default=argparse.SUPPRESS)
@@ -501,6 +511,9 @@ def main() -> int:
         return historical_default
 
     fusion_mode = pick_arg("fusion_mode", "fusion", "mode", "hybrid")
+    lc0_enabled_cli = getattr(args, "lc0_enabled", None)
+    if getattr(args, "sf_only", False) and lc0_enabled_cli is None:
+        lc0_enabled_cli = False
     ranker_enabled = pick_arg("ranker_enabled", "ranker", "enabled", True)
     ranker_weight = pick_arg("ranker_weight", "ranker", "weight_ranker", 0.25)
     ranker_threshold = pick_arg("ranker_threshold", "ranker", "confidence_fallback_threshold", 0.25)
@@ -662,6 +675,9 @@ def main() -> int:
     # Opponent Stockfish options (fair-match controls).
     opp_sf_threads = args.opp_sf_threads if args.opp_sf_threads is not None else sf_threads
     opp_sf_hash = args.opp_sf_hash if args.opp_sf_hash is not None else sf_hash
+    # Resolve opponent Syzygy dir to an absolute path because CuteChess launches the
+    # opponent engine with dir=<sf_exe parent>; explicit "" means no opponent Syzygy.
+    opp_syzygy_dir_effective = resolve_home_path(args.opp_syzygy_dir) if args.opp_syzygy_dir else ""
     opp_sf_opts: dict[str, str] = {}
 
     def set_opp_sf_opt(k: str, v: str) -> None:
@@ -672,8 +688,8 @@ def main() -> int:
 
     set_opp_sf_opt("Threads", str(opp_sf_threads))
     set_opp_sf_opt("Hash", str(opp_sf_hash))
-    if args.opp_syzygy_dir:
-        set_opp_sf_opt("SyzygyPath", args.opp_syzygy_dir)
+    if opp_syzygy_dir_effective:
+        set_opp_sf_opt("SyzygyPath", opp_syzygy_dir_effective)
     for spec in args.opp_sf_option:
         try:
             k, v = _parse_opp_sf_option(spec)
@@ -702,6 +718,7 @@ def main() -> int:
             base_config=base_config,
             merge_configs=merge_configs,
             fusion_mode=fusion_mode,
+            lc0_enabled=lc0_enabled_cli,
             ranker_enabled=ranker_enabled,
             ranker_weight=ranker_weight,
             ranker_threshold=ranker_threshold,
@@ -752,8 +769,8 @@ def main() -> int:
             f"option.Threads={opp_lc0_threads}",
             f"option.MinibatchSize={opp_lc0_minibatch}",
         ]
-        if args.opp_syzygy_dir:
-            eng_b.append(f"option.SyzygyPath={args.opp_syzygy_dir}")
+        if opp_syzygy_dir_effective:
+            eng_b.append(f"option.SyzygyPath={opp_syzygy_dir_effective}")
         if opp_lc0_option_multipv > 0:
             eng_b.append(f"option.MultiPV={opp_lc0_option_multipv}")
         for k, v in opp_lc0_opts.items():
@@ -792,8 +809,8 @@ def main() -> int:
             f"option.Threads={opp_lc0_threads}",
             f"option.MinibatchSize={opp_lc0_minibatch}",
         ]
-        if args.opp_syzygy_dir:
-            cmd.append(f"option.SyzygyPath={args.opp_syzygy_dir}")
+        if opp_syzygy_dir_effective:
+            cmd.append(f"option.SyzygyPath={opp_syzygy_dir_effective}")
         if opp_lc0_option_multipv > 0:
             cmd.append(f"option.MultiPV={opp_lc0_option_multipv}")
         for k, v in opp_lc0_opts.items():
@@ -988,7 +1005,7 @@ def main() -> int:
             "opp_sf_threads": opp_sf_threads,
             "opp_sf_hash_mb": opp_sf_hash,
             "opp_sf_options": opp_sf_opts,
-            "opp_syzygy_dir": args.opp_syzygy_dir,
+            "opp_syzygy_dir": opp_syzygy_dir_effective,
             "opp_lc0_threads": opp_lc0_threads,
             "opp_lc0_minibatch": opp_lc0_minibatch,
             "opp_lc0_multipv": opp_lc0_option_multipv,

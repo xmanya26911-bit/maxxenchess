@@ -224,6 +224,29 @@ int main(int argc, char** argv) {
               "maxxen_gpu.toml deep ranker unchanged");
     }
 
+    // 2b) SF-only config/maxxen_sf.toml: Lc0 disabled, hybrid fusion kept,
+    //     Syzygy 5-piece on with SF probe depth/50-move rule tuned.
+    {
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig((root / "config" / "maxxen_sf.toml").string(), home, found, err);
+        check(found && err.empty(), "load config/maxxen_sf.toml");
+        check(!cfg.lc0.enabled, "maxxen_sf.toml lc0 disabled");
+        check(cfg.fusion.mode == "hybrid", "maxxen_sf.toml hybrid fusion");
+        check(cfg.stockfish.enabled, "maxxen_sf.toml stockfish enabled");
+        check(cfg.stockfish.threads == 4 && cfg.stockfish.hash_mb == 512 && cfg.stockfish.multipv == 3,
+              "maxxen_sf.toml stockfish 4T/512MB MPV3");
+        check(cfg.stockfish.syzygy_probe_depth == 1 && cfg.stockfish.syzygy_50move_rule == 1,
+              "maxxen_sf.toml SF syzygy probe depth/50move rule");
+        check(endsWith(genericPath(cfg.stockfish.syzygy_dir), "bench/syzygy") && cfg.stockfish.syzygy_pieces == 5,
+              "maxxen_sf.toml SF syzygy 5-piece bench/syzygy");
+        check(endsWith(genericPath(cfg.stockfish.syzygy_dir), "bench/syzygy") && cfg.syzygy_pieces == 5,
+              "maxxen_sf.toml fusion syzygy 5-piece");
+        check(cfg.fusion.rankerEnabled && cfg.fusion.rankerWeight == 0.25 &&
+                  endsWith(genericPath(cfg.fusion.rankerModelPath), "models/maxxen1.0.0.deep_bt4.ranker"),
+              "maxxen_sf.toml ranker config");
+    }
+
     const std::filesystem::path tmpDir =
         std::filesystem::temp_directory_path() /
         ("maxxen_cfg_uci_test_" +
@@ -395,6 +418,50 @@ int main(int argc, char** argv) {
              "setoption name SyzygyProbeDepth value 2",
              "setoption name Syzygy50MoveRule value false"},
             {"setoption name Move Overhead value -1"},
+            {});
+    }
+
+    // 9) Explicit [engines.stockfish] Syzygy overrides (dir/pieces/probe_depth/
+    //    50move_rule) parse and beat [fusion] defaults for Stockfish only, while
+    //    fusion.syzygy_dir/pieces remain for Maxxen's own root prober.
+    {
+        const std::filesystem::path cfgPath = tmpDir / "sf_syzygy_override.toml";
+        {
+            std::ofstream out(cfgPath);
+            out << "[engines.stockfish]\nenabled = true\npath = \"sf\"\nargs = []\n"
+                   "threads = 4\nhash_mb = 512\nmultipv = 3\nmove_overhead_ms = 30\n"
+                   "syzygy_dir = \"" << dummySyzygyToml << "\"\n"
+                   "syzygy_pieces = 4\nsyzygy_probe_depth = 2\nsyzygy_50move_rule = 0\n\n";
+            out << "[fusion]\nmode = \"hybrid\"\nsyzygy_dir = \"bench/syzygy\"\nsyzygy_pieces = 5\n";
+        }
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig(cfgPath.string(), home, found, err);
+        check(found && err.empty(), "load sf syzygy override config");
+        check(cfg.syzygy_pieces == 5, "fusion syzygy_pieces remains 5");
+        check(endsWith(genericPath(cfg.syzygy_dir), "bench/syzygy"), "fusion syzygy_dir remains bench/syzygy");
+        check(cfg.stockfish.syzygy_pieces == 4, "engines.stockfish.syzygy_pieces override 4");
+        check(cfg.stockfish.syzygy_probe_depth == 2 && cfg.stockfish.syzygy_50move_rule == 0,
+              "engines.stockfish syzygy probe depth/50move parsed");
+        check(
+            std::filesystem::path(cfg.stockfish.syzygy_dir).lexically_normal() ==
+                std::filesystem::path(dummySyzygy).lexically_normal(),
+            "engines.stockfish.syzygy_dir override resolved");
+
+        auto logPath = tmpDir / "mock_sf_syzygy_override.log";
+        EngineConfig sfCfg = makeMockCfg(exe, "sf", logPath, /*syzygyExtras=*/true);
+        sfCfg.move_overhead_ms = 30;
+        sfCfg.syzygy_dir = cfg.stockfish.syzygy_dir;
+        sfCfg.syzygy_pieces = cfg.stockfish.syzygy_pieces;
+        sfCfg.syzygy_probe_depth = cfg.stockfish.syzygy_probe_depth;
+        sfCfg.syzygy_50move_rule = cfg.stockfish.syzygy_50move_rule;
+        runStartAndCheck(
+            sfCfg, logPath, "stockfish", home,
+            {"setoption name SyzygyPath value " + dummySyzygy,
+             "setoption name SyzygyProbeLimit value 4",
+             "setoption name SyzygyProbeDepth value 2",
+             "setoption name Syzygy50MoveRule value false"},
+            {},
             {});
     }
 

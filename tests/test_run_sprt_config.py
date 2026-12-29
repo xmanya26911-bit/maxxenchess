@@ -248,6 +248,81 @@ def main() -> int:
         bh = dh["book_slice"]
         check(bh["slice_indices"] == idx[4:6], "next slice indices")
         check(bh["slice_sha256"] != bf["slice_sha256"], "different slice sha")
+
+        # 4G) SF-only profile/base: Lc0 disabled, hybrid fusion kept, internal Syzygy on,
+        #     opponent Syzygy disabled ("" -> no option.SyzygyPath) or equal control (abs path).
+        sf_base = ROOT / "config" / "maxxen_sf.toml"
+        check(sf_base.is_file(), "config/maxxen_sf.toml exists")
+        name_i = "_test_v11_sf_only_nosyz"
+        created.append(ROOT / "bench" / "results" / name_i)
+        di = dry_run([
+            "--name", name_i, "--matchup", "maxxen_vs_sf", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(sf_base),
+            "--sf-threads", "4", "--sf-hash", "512", "--sf-multipv", "5",
+            "--opp-sf-threads", "4", "--opp-sf-hash", "256",
+            "--syzygy-dir", "bench/syzygy", "--opp-syzygy-dir", "",
+            "--sf-exe", str(ROOT / "engines" / "stockfish-19" / "stockfish.exe"),
+        ])
+        eff_i = di["effective_configs"]["maxxen_a.toml"]
+        check(eff_i["engines.lc0"]["enabled"] == "false", "SF-only lc0 disabled")
+        check(eff_i["fusion"]["mode"] == '"hybrid"', "SF-only hybrid fusion mode")
+        check(eff_i["fusion"]["syzygy_dir"] == '"bench/syzygy"', "SF-only internal syzygy on")
+        check(eff_i["fusion"]["syzygy_pieces"] == "5", "SF-only syzygy pieces 5")
+        check(eff_i["engines.stockfish"]["threads"] == "4", "SF-only sf threads 4")
+        check(eff_i["engines.stockfish"]["hash_mb"] == "512", "SF-only sf hash 512")
+        check(eff_i["engines.stockfish"]["multipv"] == "5", "SF-only sf mpv 5")
+        check(eff_i["engines.stockfish"]["syzygy_probe_depth"] == "1", "SF syzygy probe depth 1")
+        check(eff_i["engines.stockfish"]["syzygy_50move_rule"] == "1", "SF syzygy 50move on")
+        check(eff_i["ranker"]["enabled"] == "true", "SF-only ranker enabled")
+        check("option.Threads=4" in di["cmd"] and "option.Hash=256" in di["cmd"], "SF opp options")
+        check(not any("SyzygyPath" in str(x) for x in di["cmd"]), "opp syzygy disabled when ''")
+
+        # Equal-Syzygy control: --opp-syzygy-dir bench/syzygy resolved absolute path.
+        name_j = "_test_v11_sf_only_eqsyzygy"
+        created.append(ROOT / "bench" / "results" / name_j)
+        dj = dry_run([
+            "--name", name_j, "--matchup", "maxxen_vs_sf", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(sf_base),
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512",
+            "--syzygy-dir", "bench/syzygy", "--opp-syzygy-dir", "bench/syzygy",
+            "--sf-exe", str(ROOT / "engines" / "stockfish-19" / "stockfish.exe"),
+        ])
+        exp_syz = rs.resolve_home_path("bench/syzygy")
+        check(f"option.SyzygyPath={exp_syz}" in dj["cmd"], f"equal-syzygy abs path in cmd: {dj['cmd']}")
+        eff_j = dj["effective_configs"]["maxxen_a.toml"]
+        check(eff_j["fusion"]["syzygy_dir"] == '"bench/syzygy"', "equal syzygy internal")
+
+        # --sf-only explicit flag on GPU base + v11 profile (with base syzygy override "").
+        name_k = "_test_v11_sf_only_flag"
+        created.append(ROOT / "bench" / "results" / name_k)
+        dk = dry_run([
+            "--name", name_k, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_gpu.toml"),
+            "--merge-config", str(ROOT / "stage" / "opt" / "profiles" / "v11_sf_only_4t512_mpv5_ced_nosyzygy.toml"),
+            "--sf-only", "--syzygy-dir", "",
+        ])
+        eff_k = dk["effective_configs"]["maxxen_a.toml"]
+        check(eff_k["engines.lc0"]["enabled"] == "false", "--sf-only disables lc0")
+        check(eff_k["fusion"]["mode"] == '"hybrid"', "--sf-only keeps hybrid fusion")
+        check(eff_k["fusion"]["syzygy_dir"] == '""', "nosyzygy profile disables internal syzygy")
+        check(eff_k["ranker"]["enabled"] == "true", "SF-only retention ranker enabled")
+        # --no-ranker alias disables ranker on an SF-only base + ranker profile.
+        name_l = "_test_v11_no_ranker_alias"
+        created.append(ROOT / "bench" / "results" / name_l)
+        dl = dry_run([
+            "--name", name_l, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(sf_base),
+            "--merge-config", str(ROOT / "stage" / "opt" / "profiles" / "v11_sf_only_4t512_mpv3_mp1raw.toml"),
+            "--no-ranker",
+            "--syzygy-dir", "", "--opp-syzygy-dir", "",
+        ])
+        eff_l = dl["effective_configs"]["maxxen_a.toml"]
+        check(eff_l["ranker"]["enabled"] == "false", "--no-ranker alias disables ranker")
+        check(eff_l["engines.lc0"]["enabled"] == "false", "--no-ranker keeps SF-only lc0 disabled")
     finally:
         for p in created:
             shutil.rmtree(p, ignore_errors=True)

@@ -1,0 +1,69 @@
+# MAXXEN 1.0.0 SF-only CPU profile (coordinator #320).
+# Runs the hybrid fusion path with internal Lc0 disabled so Stockfish-only
+# candidate scoring + ranker + Syzygy 5-piece root fusion stay active without
+# any Leela binary/GPU overhead (w_sf=1.00 w_lc0=0.00 at runtime).
+# Relative paths resolve against MAXXEN_HOME.
+
+[identity]
+name = "MAXXEN 1.0.0"
+version = "1.0.0"
+baseline_lock = "config/baselines.lock"
+
+[engine]
+primary = "stockfish"
+move_overhead_ms = 30
+log_level = "error"
+
+[engines.stockfish]
+enabled = true
+path = "engines/stockfish-19/stockfish.exe"
+args = []
+threads = 4
+hash_mb = 512
+multipv = 3
+move_overhead_ms = 30
+ready_timeout_ms = 30000
+search_grace_ms = 1000
+eval_file = ""
+syzygy_probe_depth = 1
+syzygy_50move_rule = 1
+
+[engines.lc0]
+enabled = false
+path = "engines/lc0/onnx-dml/lc0.exe"
+args = ["--backend=onnx-cpu"]
+weights = "engines/lc0/t1-256x10-distilled-swa-2432500.pb.gz"
+threads = 2
+multipv = 3
+minibatch_size = 1
+ready_timeout_ms = 120000
+search_grace_ms = 8000
+
+[fusion]
+mode = "hybrid"
+disagreement_eval_gap_cp = 80
+consensus_early_stop = false
+tactical_margin_cp = 90
+tactical_floor_cp = 300
+w_sf_opening = 0.55
+w_lc0_opening = 0.45
+w_sf_middlegame = 0.70
+w_lc0_middlegame = 0.30
+w_sf_tactical = 0.85
+w_lc0_tactical = 0.15
+w_sf_endgame = 0.80
+w_lc0_endgame = 0.20
+syzygy_dir = "bench/syzygy"
+syzygy_pieces = 5
+
+[ranker]
+enabled = true
+model = "models/maxxen1.0.0.deep_bt4.ranker"
+weight_ranker = 0.25
+confidence_fallback_threshold = 0.25
+
+[data]
+stage_dir = "stage"
+log_disagreements = true
+log_all = false
+game_id_prefix = "maxxen_sf"

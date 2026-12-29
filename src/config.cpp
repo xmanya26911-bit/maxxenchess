@@ -209,6 +209,8 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["engines.stockfish.ready_timeout_ms"] = static_cast<long long>(cfg.stockfish.ready_timeout_ms);
     kv["engines.stockfish.search_grace_ms"] = static_cast<long long>(cfg.stockfish.search_grace_ms);
     kv["engines.stockfish.eval_file"] = std::string("");
+    kv["engines.stockfish.syzygy_dir"] = std::string("");
+    kv["engines.stockfish.syzygy_pieces"] = static_cast<long long>(-1);
     kv["engines.stockfish.syzygy_probe_depth"] = static_cast<long long>(-1);
     kv["engines.stockfish.syzygy_50move_rule"] = static_cast<long long>(-1);
 
@@ -359,6 +361,10 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getInt("engines.stockfish.search_grace_ms", cfg.stockfish.search_grace_ms);
     getString("engines.stockfish.eval_file", sfEval);
     cfg.stockfish.eval_file = resolveOptionalPath(home, sfEval);
+    std::string sfSyzDir;
+    getString("engines.stockfish.syzygy_dir", sfSyzDir);
+    int sfSyzPieces = -1;
+    getInt("engines.stockfish.syzygy_pieces", sfSyzPieces);
     getInt("engines.stockfish.syzygy_probe_depth", cfg.stockfish.syzygy_probe_depth);
     getInt("engines.stockfish.syzygy_50move_rule", cfg.stockfish.syzygy_50move_rule);
 
@@ -413,6 +419,14 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.syzygy_dir = resolveOptionalPath(home, syzDir);
     cfg.stockfish.syzygy_dir = cfg.syzygy_dir;
     cfg.stockfish.syzygy_pieces = cfg.syzygy_pieces;
+    // Optional explicit Stockfish Syzygy overrides under [engines.stockfish]
+    // (fall back to [fusion] values when unset/empty for backwards compat).
+    if (!sfSyzDir.empty()) {
+        cfg.stockfish.syzygy_dir = resolveOptionalPath(home, sfSyzDir);
+    }
+    if (sfSyzPieces >= 0) {
+        cfg.stockfish.syzygy_pieces = sfSyzPieces;
+    }
 
     // Ranker
     getBool("ranker.enabled", cfg.fusion.rankerEnabled);
