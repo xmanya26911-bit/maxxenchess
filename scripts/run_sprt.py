@@ -252,6 +252,45 @@ def make_config(
     tmp_cfg.write_text(txt, encoding="utf-8")
 
 
+def compute_cutechess_sprt_llr(
+    w: int, d: int, l: int, elo0: float, elo1: float, alpha: float, beta: float
+) -> tuple[float, float, float]:
+    """Reproduce CuteChess 1.5.1 BayesElo SPRT LLR (projects/lib/src/sprt.cpp).
+
+    Uses a Jeffreys/Dirichlet(0.5,0.5,0.5) +0.5 regularization prior on W/D/L,
+    estimates BayesElo and drawElo from the regularized sample, then computes
+    the trinomial log-likelihood ratio between H0 (elo0) and H1 (elo1).
+    Returns (llr, lower_bound, upper_bound).
+    """
+    wins = w + 0.5
+    losses = l + 0.5
+    draws = d + 0.5
+    total = wins + losses + draws
+    p_win = wins / total
+    p_loss = losses / total
+    # BayesElo(p) in CuteChess: elo and drawElo estimated out of sample
+    draw_elo = 200.0 * math.log10(((1.0 - p_loss) / p_loss) * ((1.0 - p_win) / p_win))
+    x = 10.0 ** (-draw_elo / 400.0)
+    scale = 4.0 * x / ((1.0 + x) * (1.0 + x))
+
+    def probs(elo: float) -> tuple[float, float, float]:
+        e = elo / scale
+        pw = 1.0 / (1.0 + 10.0 ** ((draw_elo - e) / 400.0))
+        pl = 1.0 / (1.0 + 10.0 ** ((draw_elo + e) / 400.0))
+        return pw, pl, 1.0 - pw - pl
+
+    pw0, pl0, pd0 = probs(elo0)
+    pw1, pl1, pd1 = probs(elo1)
+    llr = (
+        wins * math.log(pw1 / pw0)
+        + losses * math.log(pl1 / pl0)
+        + draws * math.log(pd1 / pd0)
+    )
+    lower = math.log(beta / (1.0 - alpha))
+    upper = math.log((1.0 - beta) / alpha)
+    return llr, lower, upper
+
+
 def compute_elo_and_llr(w: int, d: int, l: int, elo0: float, elo1: float, alpha: float, beta: float):
     n = w + d + l
     if n == 0:
@@ -272,17 +311,8 @@ def compute_elo_and_llr(w: int, d: int, l: int, elo0: float, elo1: float, alpha:
         elo_hi = -400.0 * math.log10(1.0 / hi - 1.0)
     else:
         elo_lo = elo_hi = elo
-    p0 = 1.0 / (1.0 + 10.0 ** (-elo0 / 400.0))
-    p1 = 1.0 / (1.0 + 10.0 ** (-elo1 / 400.0))
-    eff_n = max(1.0, n * (1.0 - d / n))
-    p_obs = max(1e-6, min(1.0 - 1e-6, (w + 0.5 * d) / n))
-    llr = eff_n * (
-        (p_obs - p1) * math.log(p0 / p1)
-        + (1.0 - p_obs) * math.log((1.0 - p0) / (1.0 - p1))
-    )
+    llr, lower, upper = compute_cutechess_sprt_llr(w, d, l, elo0, elo1, alpha, beta)
     elo_center = 0.5 * (elo0 + elo1)
-    lower = math.log(beta / (1.0 - alpha))
-    upper = math.log((1.0 - beta) / alpha)
     return {
         "games": n,
         "wins": w,
@@ -291,7 +321,9 @@ def compute_elo_and_llr(w: int, d: int, l: int, elo0: float, elo1: float, alpha:
         "score": round(score, 6),
         "elo_est": round(elo, 2),
         "elo_ci95": [round(elo_lo, 2), round(elo_hi, 2)],
-        "llr_wald_approx": round(llr, 3),
+        "llr_wald_approx": round(llr, 4),
+        "llr_bayeselo_sprt": round(llr, 6),
+        "llr_method": "cutechess_bayeselo_sprt",
         "llr_bounds": [round(lower, 3), round(upper, 3)],
         "llr_center_elo": elo_center,
     }
