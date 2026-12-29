@@ -49,8 +49,9 @@ def stage_kernel(spec: dict, staging_dir: Path) -> None:
     (staging_dir / "job_spec.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
 
 
-def archive_outputs(out_dir: Path, run_id: str, extra_tag: str | None = None) -> dict:
-    """Archive downloaded Kaggle outputs into H: MAXXENCHESS/sprt/m5/ via lake_sync.py."""
+def archive_outputs(out_dir: Path, run_id: str, extra_tag: str | None = None,
+                    manifest_prefix: str = "sprt-m5", rel_prefix: str = "sprt/m5") -> dict:
+    """Archive downloaded Kaggle outputs into H: MAXXENCHESS/<rel_prefix>/ via lake_sync.py."""
     result_path = out_dir / "m5_sprt_result.json"
     result_name = "m5_sprt_result.json"
     if not result_path.is_file() and (out_dir / "gpu_sprt_result.json").is_file():
@@ -62,12 +63,12 @@ def archive_outputs(out_dir: Path, run_id: str, extra_tag: str | None = None) ->
     archived = []
     total_games = sum(int(j.get("report", {}).get("pgn_games", 0)) for j in result.get("jobs", []))
     for top_name, rel_dst, ds_suffix, rc in [
-        (result_name, f"sprt/m5/{run_id}_result.json", "result", total_games),
-        ("kaggle_logs.txt", f"sprt/m5/{run_id}_kaggle_logs.txt", "kaggle-log", total_games),
+        (result_name, f"{rel_prefix}/{run_id}_result.json", "result", total_games),
+        ("kaggle_logs.txt", f"{rel_prefix}/{run_id}_kaggle_logs.txt", "kaggle-log", total_games),
     ]:
         src = out_dir / top_name
         if src.is_file():
-            ds_id = f"sprt-m5-{extra_tag or run_id}-{ds_suffix}"
+            ds_id = f"{manifest_prefix}-{extra_tag or run_id}-{ds_suffix}"
             cmd = [
                 sys.executable, str(LAKE_SYNC),
                 "--src", str(src),
@@ -96,9 +97,9 @@ def archive_outputs(out_dir: Path, run_id: str, extra_tag: str | None = None) ->
         games = int(job.get("report", {}).get("pgn_games", 0))
         tag = extra_tag or run_id
         candidates = [
-            (out_dir / f"{name}.pgn", f"sprt/m5/{name}.pgn", f"sprt-m5-{tag}-{name}-pgn", games),
-            (out_dir / f"{name}_report.json", f"sprt/m5/{name}_report.json", f"sprt-m5-{tag}-{name}-report", games),
-            (out_dir / f"{name}_cutechess.log", f"sprt/m5/{name}_cutechess.log", f"sprt-m5-{tag}-{name}-cutechess-log", games),
+            (out_dir / f"{name}.pgn", f"{rel_prefix}/{name}.pgn", f"{manifest_prefix}-{tag}-{name}-pgn", games),
+            (out_dir / f"{name}_report.json", f"{rel_prefix}/{name}_report.json", f"{manifest_prefix}-{tag}-{name}-report", games),
+            (out_dir / f"{name}_cutechess.log", f"{rel_prefix}/{name}_cutechess.log", f"{manifest_prefix}-{tag}-{name}-cutechess-log", games),
         ]
         # Include any gzipped disagreement logs at top level.
         for gz in sorted(out_dir.glob(f"{name}_*.jsonl.gz")):
@@ -109,7 +110,7 @@ def archive_outputs(out_dir: Path, run_id: str, extra_tag: str | None = None) ->
                     gz_rows = sum(1 for _ln in _gf if _ln.strip())
             except Exception:
                 pass
-            candidates.append((gz, f"sprt/m5/{gz.name}", f"sprt-m5-{tag}-{gz.stem.replace('.', '-')}", gz_rows))
+            candidates.append((gz, f"{rel_prefix}/{gz.name}", f"{manifest_prefix}-{tag}-{gz.stem.replace('.', '-')}", gz_rows))
         for src, rel_dst, ds_id, rc in candidates:
             if not src.is_file():
                 continue
@@ -158,6 +159,8 @@ def main() -> int:
     ap.add_argument("--no-push", action="store_true")
     ap.add_argument("--archive", action="store_true", help="Archive outputs to H: lake after download")
     ap.add_argument("--archive-tag", default=None)
+    ap.add_argument("--manifest-prefix", default="sprt-m5", help="H: manifest dataset-id prefix (default sprt-m5)")
+    ap.add_argument("--rel-prefix", default="sprt/m5", help="H: relative destination folder (default sprt/m5)")
     args = ap.parse_args()
 
     if args.archive_only:
@@ -168,7 +171,7 @@ def main() -> int:
             res_path = args.out_dir / "gpu_sprt_result.json"
         result = json.loads(res_path.read_text(encoding="utf-8"))
         run_id = result.get("run_id", args.out_dir.name)
-        summary = archive_outputs(args.out_dir, run_id, args.archive_tag)
+        summary = archive_outputs(args.out_dir, run_id, args.archive_tag, args.manifest_prefix, args.rel_prefix)
         print("ARCHIVE_DONE", json.dumps(summary, indent=2), flush=True)
         return 0
 
@@ -204,7 +207,7 @@ def main() -> int:
         print(f"KAGGLE_RUN_FAILED rc={rc}", flush=True)
         return rc
     if args.archive:
-        summary = archive_outputs(out_dir, run_id, args.archive_tag)
+        summary = archive_outputs(out_dir, run_id, args.archive_tag, args.manifest_prefix, args.rel_prefix)
         print("ARCHIVE_DONE", json.dumps(summary, indent=2), flush=True)
     return 0
 

@@ -1,0 +1,42 @@
+{
+  "feature_version": 2,
+  "feature_dim": 49,
+  "hidden_dim": 48,
+  "model_file": "maxxen1.0.0.deep_bt4.ranker",
+  "model_sha256": "ced993d269d1ddb17a183db79316998cb7c9a3f47e556696397667e45ef91800",
+  "bytes": 34856,
+  "status": "M6-trained-deep-BT4-cuda-fp16",
+  "training_dataset_id": "labeled-oracle-q-m6-m4run01-3000-bt4-deep+seed1000-bt4-deep",
+  "eval_defaults": {
+    "weight_ranker": 0.25,
+    "confidence_fallback_threshold": 0.25
+  },
+  "deep_bt4_metrics": {
+    "deep_comb_val_blend": 0.000528,
+    "deep_comb_val_pure": 0.001409,
+    "deep_comb_test_blend": 0.002358,
+    "deep_comb_test_pure": 0.002643,
+    "deep_comb_test_opt_tie_blend": 0.9284,
+    "deep_comb_test_blend_used": 292,
+    "deep_n3000_test_blend": 0.002407,
+    "deep_n3000_test_pure": 0.002526,
+    "deep_seed_test_blend": 0.002092,
+    "deep_seed_test_pure": 0.003272,
+    "t1_comb_test_blend_caveat": 0.004606,
+    "t1_comb_test_pure_caveat": 0.004294,
+    "shallow_bt4_test_blend_caveat": 0.004669,
+    "shallow_bt4_test_pure_caveat": 0.004611,
+    "deep_baselines": {
+      "sf_top1": 0.003759,
+      "level2": 0.00321,
+      "m4_blend": 0.003858,
+      "m4_pure": 0.003904
+    },
+    "h_manifest": "ranker-m6-bt4-deep-deep_comb_h48_mse05_wd005-model"
+  },
+  "affine_calibration": {
+    "a": 1.3,
+    "b": 2.05
+  },
+  "deployment_note": "Use with config/maxxen_gpu.toml (cuda-fp16 deep-BT4 profile); not recommended as CPU-T1 default."
+}

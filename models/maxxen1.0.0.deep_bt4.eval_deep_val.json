@@ -1,0 +1,45 @@
+{
+  "count": 391,
+  "feature_version": 2,
+  "feature_dim": 49,
+  "blend_weight": 0.25,
+  "threshold": 0.25,
+  "mean_regret_sf_top1": 0.001689,
+  "mean_regret_level2": 0.00082,
+  "mean_regret_ranker": 0.001409,
+  "mean_regret_rank_blended": 0.000528,
+  "optimal_tie_acc": {
+    "sf_top1": 0.9565,
+    "level2": 0.9514,
+    "ranker": 0.9335,
+    "ranker_blended": 0.954
+  },
+  "vs_level2_better_equal_worse": [
+    3,
+    377,
+    11
+  ],
+  "blend_used_count": 141,
+  "per_phase": {
+    "opening": {
+      "count": 25,
+      "mean_regret_level2": 0.00354,
+      "mean_regret_ranker": 0.0157
+    },
+    "middlegame": {
+      "count": 183,
+      "mean_regret_level2": 0.001268,
+      "mean_regret_ranker": 0.000863
+    },
+    "endgame": {
+      "count": 26,
+      "mean_regret_level2": 0.0,
+      "mean_regret_ranker": 0.0
+    },
+    "tactical": {
+      "count": 157,
+      "mean_regret_level2": 0.0,
+      "mean_regret_ranker": 3e-06
+    }
+  }
+}

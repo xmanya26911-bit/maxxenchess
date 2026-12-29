@@ -1,0 +1,15 @@
+{
+  "id": "frmaxxen/maxxen-bt4-label-deep",
+  "title": "Maxxen BT4 Label Deep",
+  "code_file": "maxxen_bt4_label_deep.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "frmaxxen/maxxen-assets"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

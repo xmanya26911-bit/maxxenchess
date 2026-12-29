@@ -74,6 +74,39 @@ def main() -> int:
             ranker_entry["val_metrics"] = rep.get("val_metrics")
             ranker_entry["test_metrics"] = rep.get("test_metrics")
 
+    # M6 Profile B: GPU / deep-BT4 ranker (used by config/maxxen_gpu.toml only;
+    # default CPU-T1 profile above stays M4 maxxen1.0.0.ranker).
+    ranker_gpu_model = D_ROOT / "models" / "maxxen1.0.0.deep_bt4.ranker"
+    ranker_gpu_report_path = D_ROOT / "models" / "maxxen1.0.0.deep_bt4.report.json"
+    ranker_gpu_cfg_path = D_ROOT / "config" / "maxxen_gpu.toml"
+    ranker_gpu_entry = None
+    if ranker_gpu_model.is_file():
+        ranker_gpu_entry = {
+            "model_file": "maxxen1.0.0.deep_bt4.ranker",
+            "model_path": "models/maxxen1.0.0.deep_bt4.ranker",
+            "bytes": ranker_gpu_model.stat().st_size,
+            "sha256": sha256_file(ranker_gpu_model),
+            "schema_version": 2,
+            "status": "M6-trained-deep-BT4-cuda-fp16",
+            "training_dataset_id": "labeled-oracle-q-m6-m4run01-3000-bt4-deep+seed1000-bt4-deep",
+            "config_profile": "config/maxxen_gpu.toml",
+            "note": "GPU/CUDA cuda-fp16 BT4 deep-profile model; default CPU-T1 profile uses ranker (M4).",
+        }
+        if ranker_gpu_report_path.is_file():
+            grep = json.loads(ranker_gpu_report_path.read_text(encoding="utf-8"))
+            for key in (
+                "feature_version",
+                "feature_dim",
+                "hidden_dim",
+                "affine_calibration",
+                "deep_bt4_metrics",
+            ):
+                if key in grep:
+                    ranker_gpu_entry[key] = grep[key]
+        arts["ranker_gpu_model"] = artifact("ranker_gpu_model", "models/maxxen1.0.0.deep_bt4.ranker")
+    if ranker_gpu_cfg_path.is_file():
+        arts["ranker_gpu_config"] = artifact("ranker_gpu_config", "config/maxxen_gpu.toml")
+
     lock = {
         "lock_version": 1,
         "locked_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -213,6 +246,7 @@ def main() -> int:
             },
         },
         "ranker": ranker_entry,
+        **({"ranker_gpu": ranker_gpu_entry} if ranker_gpu_entry is not None else {}),
         "artifacts": list(arts.values()),
     }
 

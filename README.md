@@ -42,6 +42,7 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 - [M3 Data Lake, Syzygy & Oracle Pipeline Report](docs/M3_REPORT.md)
 - [M4 Level 3 Ranker, Feature v2 & Syzygy Report](docs/M4_REPORT.md)
 - [M5 Flywheel, Tuning, BT4 CUDA & SPRT Report](docs/M5_REPORT.md)
+- [M6 Deep BT4 CUDA Labeling, Deep-Ranker, GPU SPRT v4 & Profile B Release Report](docs/M6_REPORT.md)
 - [Baseline Lockfile](config/baselines.lock)
 - [GitHub Repository](https://github.com/xmanya26911-bit/maxxenchess)
 
@@ -51,6 +52,14 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 - **Ranker & tuning:** Flywheel round, val-only fusion grid, affine logit calibration, and BT4 retraining experiments completed; deployed `models/maxxen1.0.0.ranker` (`4c5e99a1...`) and `config/maxxen.toml` defaults (`weight_ranker=0.25`, `confidence_fallback_threshold=0.25`) held, with candidates archived under `models/candidates/` and `H:`.
 - **SPRT suite:** Linux smoke, local Windows ablation, Kaggle CPU baseline/stockfish-only matches, and Kaggle T4 GPU matches (`onnx-cuda` and `cuda-fp16`, including the `MiniBatchSize`→`MinibatchSize` UCI option fix) completed; all SPRT LLRs inside `[-2.944, +2.944]` (inconclusive — no parent-beating strength claim).
 - **Data lake:** 110 SHA-256 verified manifests on `H:\MAXXENCHESS\manifests\` (76 M5: 34 `ranker-m5-*`, 3 `labeled-oracle-q-m5-*`, 39 `sprt-m5-*`).
+
+## M6 Status & Artifacts
+
+- **Deep-BT4 CUDA labeling:** Single-context `cuda-fp16` Lc0 (1,000 ms/move, Threads=2, MinibatchSize=16, MultiPV=3) on Kaggle T4 produced deep BT4 shards `oracle_q_m4run01_3000_bt4_deep.jsonl.gz` (2,988 records, median 315 visits, depth ≥5 55.7%) and `oracle_q_seed1000_bt4_deep.jsonl.gz` (998 records, median 305 visits, depth ≥5 58.2%); optional round-2 shard `oracle_q_m6round02_3000_bt4_deep` was running at report time. Details/caveats in [M6 Report](docs/M6_REPORT.md).
+- **Deep-BT4 ranker & Profile B promotion:** `models/candidates/m6_deep_comb_h48_mse05_wd005_cal.ranker` (SHA `ced993d2...`, 34,856 B; H: `models/releases/m6_maxxen1.0.0_deep_bt4.ranker`) beats M4/SF/deep Level-2 on deep combined test (`0.002358` blended / `0.002643` pure vs M4 `0.003858`) and **regresses T1 CPU** (`0.004606` vs `0.003380`), so it is promoted as a **GPU/CUDA-only profile**: `models/maxxen1.0.0.deep_bt4.ranker` + `config/maxxen_gpu.toml` (`cuda-fp16`, BT4 weights, Threads=2, MPV=3, `minibatch_size=16`, `ready_timeout_ms=240000`, `search_grace_ms=25000`, deep ranker `w=0.25`/`thr=0.25`; SHA `52f9af1a...`).
+- **Default CPU-T1 profile unchanged:** `models/maxxen1.0.0.ranker` remains M4 (`4c5e99a1...`) and `config/maxxen.toml` is untouched. `config/baselines.lock` (11,356 B, SHA `ace8c5ee...`) locks both `ranker` (M4) and `ranker_gpu` (deep `ced993d2...`).
+- **GPU SPRT v4 (Kaggle T4, st=1.0, UHO-200):** Maxxen hybrid with deep ranker + internal `minibatch_size=16` vs Lc0CUDA `cuda-fp16` 16 games: 6W/8D/2L (score 0.625, Elo est +88.74, SPRT LLR `0.226`); vs SF19 hybrid 8 games: 1W/5D/2L (LLR `-0.0795`); ranker ablation 4 games: 1W/3D/0L (LLR `0.0818`); internal minibatch probe: 16/auto = 207 visits/depth 6 vs 112 visits/depth 5 at 1 (+84.8%). **All LLRs inside `[-2.944, +2.944]` — inconclusive; no strength or parent-beating claim.**
+- **Data lake:** 165 SHA-256 verified manifests on `H:\MAXXENCHESS\manifests\` (35 pre-M5 + 76 M5 + 54 M6 including 7 Profile B release manifests and 16 GPU v4 `sprt-m6-*` manifests).
 
 ## Verification
 
@@ -64,4 +73,12 @@ python D:\MAXXENCHESS\tests\test_m4_end_to_end.py
 & D:\MAXXENCHESS\build\maxxen_fusion_tests.exe
 python D:\MAXXENCHESS\scripts\validate_oracle_record.py D:\MAXXENCHESS\stage\labeled\oracle_q_m4run01_3000_bt4.jsonl.gz
 python D:\MAXXENCHESS\scripts\lake_sync.py --verify-manifest H:\MAXXENCHESS\manifests\labeled-oracle-q-m5-m4run01-3000-bt4.json
+# M6 checks: deep-BT4 GPU ranker parity/eval, default M4 end-to-end, GPU profile UCI load, release/lock manifests
+python D:\MAXXENCHESS\tests\test_ranker_parity.py --model D:\MAXXENCHESS\models\maxxen1.0.0.deep_bt4.ranker --data D:\MAXXENCHESS\stage\labeled\oracle_q_m4run01_3000_bt4_deep.jsonl.gz --limit 80
+python D:\MAXXENCHESS\scripts\eval_ranker.py --model D:\MAXXENCHESS\models\maxxen1.0.0.deep_bt4.ranker --data D:\MAXXENCHESS\stage\labeled\oracle_q_m4run01_3000_bt4_deep.jsonl.gz D:\MAXXENCHESS\stage\labeled\oracle_q_seed1000_bt4_deep.jsonl.gz --split test --blend-weight 0.25 --threshold 0.25
+python D:\MAXXENCHESS\tests\test_m4_end_to_end.py --skip-match
+# GPU profile UCI check (send uci/isready/quit; expect uciok/readyok and `maxxen1.0.0.deep_bt4.ranker weight=0.250000` on stderr):
+# "uci`nisready`nquit" | & D:\MAXXENCHESS\build\maxxen-1.0.0.exe --config D:\MAXXENCHESS\config\maxxen_gpu.toml
+python D:\MAXXENCHESS\scripts\lake_sync.py --verify-manifest H:\MAXXENCHESS\manifests\ranker-m6-deep-bt4-release.json
+python D:\MAXXENCHESS\scripts\lake_sync.py --verify-manifest H:\MAXXENCHESS\manifests\baseline-lock-m6.json
 ```
