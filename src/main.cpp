@@ -175,12 +175,13 @@ private:
         printLine("option name PrimaryEngine type combo default " + cfg_.primary +
                   " var stockfish var lc0");
         printLine("option name FusionMode type combo default " + cfg_.fusion.mode +
-                  " var hybrid var single var stockfish_only var lc0_only");
+                  " var hybrid var single var stockfish_only var lc0_only var triumvirate");
         printLine("option name Move Overhead type spin default " + std::to_string(cfg_.move_overhead_ms) +
                   " min 0 max 5000");
         printLine("option name ConfigFile type string default " + configPath_);
         printLine("option name StockfishPath type string default " + cfg_.stockfish.path);
         printLine("option name Lc0Path type string default " + cfg_.lc0.path);
+        printLine("option name TriumviratusPath type string default " + cfg_.triumviratus.path);
         printLine("option name Verbose type check default " + std::string(cfg_.log_level == "debug" ? "true" : "false"));
         printLine("uciok");
     }
@@ -262,7 +263,8 @@ private:
             }
         } else if (name == "FusionMode") {
             if (searching_.load()) return;
-            if (value == "hybrid" || value == "single" || value == "stockfish_only" || value == "lc0_only") {
+            if (value == "hybrid" || value == "single" || value == "stockfish_only" ||
+                value == "lc0_only" || value == "triumvirate") {
                 cfg_.fusion.mode = value;
                 if (sup_ && sup_->isInitialized()) {
                     std::string err;
@@ -296,6 +298,11 @@ private:
         } else if (name == "Lc0Path") {
             if (!searching_.load() && !value.empty()) {
                 cfg_.lc0.path = resolvePath(home_, value);
+                needRestart_.store(true);
+            }
+        } else if (name == "TriumviratusPath") {
+            if (!searching_.load() && !value.empty()) {
+                cfg_.triumviratus.path = resolvePath(home_, value);
                 needRestart_.store(true);
             }
         } else if (name == "Verbose") {

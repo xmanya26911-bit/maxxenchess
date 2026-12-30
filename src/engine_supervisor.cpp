@@ -24,7 +24,8 @@ EngineSupervisor::EngineSupervisor(Config cfg, int processPid)
       pid_(processPid),
       primary_(cfg_.primary == "lc0" ? "lc0" : "stockfish"),
       sf_(std::make_unique<UciEngine>("stockfish")),
-      lc0_(std::make_unique<UciEngine>("lc0")) {}
+      lc0_(std::make_unique<UciEngine>("lc0")),
+      tri_(std::make_unique<UciEngine>("triumviratus")) {}
 
 EngineSupervisor::~EngineSupervisor() {
     shutdown();
@@ -55,10 +56,11 @@ bool EngineSupervisor::startEngine(UciEngine& eng, const EngineConfig& ecfg, std
 bool EngineSupervisor::initialize(std::string& err) {
     std::lock_guard<std::mutex> lk(stateMutex_);
     if (initialized_) return true;
-    bool sfOk = false, lcOk = false;
-    std::string sfErr, lcErr;
+    bool sfOk = false, lcOk = false, triOk = false;
+    std::string sfErr, lcErr, triErr;
     if (cfg_.stockfish.enabled) sfOk = startEngine(*sf_, cfg_.stockfish, sfErr);
     if (cfg_.lc0.enabled) lcOk = startEngine(*lc0_, cfg_.lc0, lcErr);
+    if (cfg_.triumviratus.enabled) triOk = startEngine(*tri_, cfg_.triumviratus, triErr);
     initialized_ = true;
 
     engineLockHash_ = DisagreementLogger::sha256FileHex(cfg_.baseline_lock_path);
@@ -87,8 +89,8 @@ bool EngineSupervisor::initialize(std::string& err) {
         }
     }
 
-    if (!sfOk && !lcOk) {
-        err = "no engines available: sf=" + sfErr + "; lc0=" + lcErr;
+    if (!sfOk && !lcOk && !triOk) {
+        err = "no engines available: sf=" + sfErr + "; lc0=" + lcErr + "; tri=" + triErr;
         return false;
     }
     if (primary_ == "stockfish" && !sfOk && lcOk) {
@@ -144,12 +146,18 @@ bool EngineSupervisor::isready(std::string& err) {
     if (scfg.enabled) {
         secOk = ensureHealthy(*sec, scfg, secErr);
     }
+    bool triErrOk = false;
+    if (cfg_.triumviratus.enabled) {
+        std::string triErr;
+        triErrOk = ensureHealthy(*tri_, cfg_.triumviratus, triErr);
+    }
     if (!primOk && secOk) {
         logErr("primary unhealthy during isready; switching primary to " + sec->name());
         primary_ = sec->name();
         return true;
     }
     if (!primOk && !secOk) {
+        if (triErrOk) return true;
         err = "both engines unhealthy: " + primErr + " | " + secErr;
         return false;
     }
@@ -163,8 +171,10 @@ bool EngineSupervisor::ucinewgame(std::string& err) {
     std::string e;
     if (cfg_.stockfish.enabled) ensureHealthy(*sf_, cfg_.stockfish, e);
     if (cfg_.lc0.enabled) ensureHealthy(*lc0_, cfg_.lc0, e);
+    if (cfg_.triumviratus.enabled) ensureHealthy(*tri_, cfg_.triumviratus, e);
     if (sf_->isHealthy()) sf_->ucinewgame(e);
     if (lc0_->isHealthy()) lc0_->ucinewgame(e);
+    if (tri_->isHealthy()) tri_->ucinewgame(e);
     return true;
 }
 
@@ -191,7 +201,8 @@ bool EngineSupervisor::setPrimary(const std::string& name, std::string& err) {
 }
 
 bool EngineSupervisor::setFusionMode(const std::string& mode, std::string& err) {
-    if (mode != "hybrid" && mode != "single" && mode != "stockfish_only" && mode != "lc0_only") {
+    if (mode != "hybrid" && mode != "single" && mode != "stockfish_only" &&
+        mode != "lc0_only" && mode != "triumvirate") {
         err = "invalid FusionMode value: " + mode;
         return false;
     }
@@ -471,6 +482,186 @@ SearchResult EngineSupervisor::searchHybrid(const GoParams& params,
     return fail;
 }
 
+SearchResult EngineSupervisor::searchTriumvirate(const GoParams& params,
+                                                 const std::string& positionCmd,
+                                                 const std::string& gameId,
+                                                 int moveIndex,
+                                                 const std::atomic<bool>& stopRequested) {
+    std::string perr;
+    PositionFeatures pos = extractPositionFeatures(positionCmd, perr);
+    if (!perr.empty()) {
+        logErr("position feature parse warning (using best effort): " + perr);
+    }
+
+    std::string e1, e2, e3;
+    bool sfReady = cfg_.stockfish.enabled && ensureHealthy(*sf_, cfg_.stockfish, e1);
+    bool lcReady = cfg_.lc0.enabled && ensureHealthy(*lc0_, cfg_.lc0, e2);
+    bool triReady = cfg_.triumviratus.enabled && ensureHealthy(*tri_, cfg_.triumviratus, e3);
+
+    TimeBudget tb = computeBudget(params);
+    std::vector<std::string> goArgs;
+    int sfWaitMs = 0, lc0WaitMs = 0, triWaitMs = 0;
+    bool clockMode = (params.wtime >= 0 && params.btime >= 0 && params.movetime < 0 &&
+                      params.depth < 0 && params.nodes < 0 && !params.infinite && !params.ponder);
+
+    if (params.infinite || params.ponder) {
+        goArgs = {"infinite"};
+        sfWaitMs = lc0WaitMs = triWaitMs = 0;
+    } else if (params.movetime >= 0) {
+        int64_t mt = std::max<int64_t>(1, params.movetime);
+        goArgs = {"movetime", std::to_string(mt)};
+        sfWaitMs = static_cast<int>(std::min<int64_t>(mt + std::max(500, cfg_.stockfish.search_grace_ms + 250), 3600000));
+        lc0WaitMs = static_cast<int>(std::min<int64_t>(mt + std::max(1000, cfg_.lc0.search_grace_ms), 3600000));
+        triWaitMs = static_cast<int>(std::min<int64_t>(mt + std::max(500, cfg_.triumviratus.search_grace_ms + 250), 3600000));
+    } else if (params.depth >= 0 || params.nodes >= 0) {
+        goArgs = tb.go_args;
+        int base = tb.hard_timeout_ms > 0 ? tb.hard_timeout_ms : 180000;
+        sfWaitMs = base + std::max(0, cfg_.stockfish.search_grace_ms);
+        lc0WaitMs = base + std::max(0, cfg_.lc0.search_grace_ms);
+        triWaitMs = base + std::max(0, cfg_.triumviratus.search_grace_ms);
+    } else if (clockMode) {
+        goArgs = tb.go_args;
+        int hardMs = tb.hard_timeout_ms > 0 ? tb.hard_timeout_ms : 30000;
+        sfWaitMs = hardMs + std::max(0, cfg_.stockfish.search_grace_ms);
+        lc0WaitMs = hardMs + std::max(0, cfg_.lc0.search_grace_ms);
+        triWaitMs = hardMs + std::max(0, cfg_.triumviratus.search_grace_ms);
+    } else {
+        goArgs = {"infinite"};
+        sfWaitMs = lc0WaitMs = triWaitMs = 0;
+    }
+
+    auto runEngine = [&](UciEngine* eng, int waitMs) -> SearchResult {
+        SearchResult r;
+        r.engineName = eng ? eng->name() : "none";
+        if (!eng || !eng->isHealthy()) {
+            r.ok = false;
+            r.error = "engine not healthy";
+            return r;
+        }
+        if (!eng->sendPosition(positionCmd)) {
+            r.ok = false;
+            r.error = "sendPosition failed";
+            return r;
+        }
+        if (!eng->startGo(goArgs)) {
+            r.ok = false;
+            r.error = "startGo failed";
+            return r;
+        }
+        return eng->waitBestmove(waitMs, stopRequested);
+    };
+
+    SearchResult sfRes, lcRes, triRes;
+    sfRes.engineName = "stockfish";
+    lcRes.engineName = "lc0";
+    triRes.engineName = "triumviratus";
+    sfRes.ok = false;
+    lcRes.ok = false;
+    triRes.ok = false;
+    std::atomic<bool> lcDone{false};
+    std::atomic<bool> triDone{false};
+
+    std::thread sfThread;
+    std::thread lcThread;
+    std::thread triThread;
+    if (sfReady) {
+        sfThread = std::thread([&]() { sfRes = runEngine(sf_.get(), sfWaitMs); });
+    } else {
+        sfRes.error = e1.empty() ? "stockfish unavailable" : e1;
+    }
+    if (triReady) {
+        triThread = std::thread([&]() {
+            triRes = runEngine(tri_.get(), triWaitMs);
+            triDone.store(true);
+        });
+    } else {
+        triRes.error = e3.empty() ? "triumviratus unavailable" : e3;
+    }
+    if (lcReady) {
+        lcThread = std::thread([&]() {
+            lcRes = runEngine(lc0_.get(), lc0WaitMs);
+            lcDone.store(true);
+        });
+    } else {
+        lcRes.error = e2.empty() ? "lc0 unavailable" : e2;
+    }
+    if (sfThread.joinable()) sfThread.join();
+    // Optional consensus early-stop: if SF has a forced mate and another
+    // engine is still searching, stop it immediately (no-op by default).
+    if (cfg_.fusion.consensusEarlyStop && hasForcedMate(sfRes)) {
+        if (!triDone.load() && tri_) tri_->sendStop();
+        if (!lcDone.load() && lc0_) lc0_->sendStop();
+    }
+    if (triThread.joinable()) triThread.join();
+    if (lcThread.joinable()) lcThread.join();
+
+    auto cleanupIfCrashed = [&](UciEngine* eng, const SearchResult& res) {
+        if (!eng) return;
+        if (res.error.find("exited") != std::string::npos || res.error.find("timeout") != std::string::npos) {
+            eng->shutdown();
+        }
+    };
+    cleanupIfCrashed(sf_.get(), sfRes);
+    cleanupIfCrashed(lc0_.get(), lcRes);
+    cleanupIfCrashed(tri_.get(), triRes);
+
+    FusionDecision dec = fuseCandidates(pos, sfRes, lcRes, triRes, cfg_.fusion,
+                                        rankerLoaded_ ? &rankerModel_ : nullptr,
+                                        syzygyLoaded_ ? &syzygy_ : nullptr);
+
+    const bool shouldLog = cfg_.fusion.logAll || (cfg_.fusion.logDisagreements && dec.disagreement);
+    if (shouldLog && dec.ok) {
+        if (ensureLoggerOpen()) {
+            int budgetMs = 0;
+            if (params.movetime >= 0) budgetMs = static_cast<int>(params.movetime);
+            else if (clockMode) budgetMs = tb.soft_budget_ms;
+            else if (tb.hard_timeout_ms > 0) budgetMs = tb.hard_timeout_ms;
+            if (!logger_.logDecision(dec, gameId, moveIndex, budgetMs)) {
+                logErr("failed to write disagreement log record");
+            }
+        }
+    }
+
+    if (dec.ok) {
+        SearchResult out;
+        out.ok = true;
+        out.bestmove = dec.bestmove;
+        out.ponder = dec.ponder;
+        out.engineName = dec.engineSource;
+        out.usedFallback = (!sfRes.ok && !lcRes.ok && !triRes.ok);
+        out.elapsedMs = std::max({sfRes.elapsedMs, lcRes.elapsedMs, triRes.elapsedMs});
+        out.telemetry = fusionSummary(dec);
+        out.positionClass = dec.positionClass;
+        out.disagreement = dec.disagreement;
+        return out;
+    }
+
+    // All engines failed: use M1 fallback chain (SF -> Tri -> Lc0).
+    int fbMs = std::max(50, tb.fallback_movetime_ms);
+    if (stopRequested.load()) fbMs = 50;
+    auto r1 = tryFallback(sf_.get(), cfg_.stockfish, positionCmd, fbMs, stopRequested);
+    if (r1.ok) {
+        r1.telemetry = "mode=level2-fallback engine=" + r1.engineName;
+        return r1;
+    }
+    auto rTri = tryFallback(tri_.get(), cfg_.triumviratus, positionCmd, fbMs, stopRequested);
+    if (rTri.ok) {
+        rTri.telemetry = "mode=level2-fallback engine=" + rTri.engineName;
+        return rTri;
+    }
+    auto r2 = tryFallback(lc0_.get(), cfg_.lc0, positionCmd, fbMs, stopRequested);
+    if (r2.ok) {
+        r2.telemetry = "mode=level2-fallback engine=" + r2.engineName;
+        return r2;
+    }
+    SearchResult fail;
+    fail.ok = false;
+    fail.bestmove = "0000";
+    fail.engineName = "fusion-failed";
+    fail.error = "all engines failed";
+    return fail;
+}
+
 SearchResult EngineSupervisor::search(const GoParams& params,
                                       const std::string& positionCmd,
                                       const std::string& gameId,
@@ -478,6 +669,9 @@ SearchResult EngineSupervisor::search(const GoParams& params,
                                       const std::atomic<bool>& stopRequested) {
     if (cfg_.fusion.mode == "hybrid") {
         return searchHybrid(params, positionCmd, gameId, moveIndex, stopRequested);
+    }
+    if (cfg_.fusion.mode == "triumvirate") {
+        return searchTriumvirate(params, positionCmd, gameId, moveIndex, stopRequested);
     }
     if (cfg_.fusion.mode == "lc0_only") {
         return searchSinglePrimary("lc0", params, positionCmd, stopRequested);
@@ -491,6 +685,7 @@ SearchResult EngineSupervisor::search(const GoParams& params,
 void EngineSupervisor::sendStop() {
     if (sf_) sf_->sendStop();
     if (lc0_) lc0_->sendStop();
+    if (tri_) tri_->sendStop();
 }
 
 void EngineSupervisor::shutdown() {
@@ -498,6 +693,7 @@ void EngineSupervisor::shutdown() {
     logger_.close();
     if (sf_) sf_->shutdown();
     if (lc0_) lc0_->shutdown();
+    if (tri_) tri_->shutdown();
     initialized_ = false;
 }
 

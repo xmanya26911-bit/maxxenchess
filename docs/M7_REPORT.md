@@ -1,6 +1,6 @@
 # M7 Report — SF-Only Pivot, Official Stockfish dev-20261229 CPU SPRT & Final SF-Only Profile
 
-**Status:** M7 release prepared on top of commit `73d4909e9ec737e1d03f06b12139975a641641e3` (SF-only release files committed after final verifier PASS). **SPRT upper bound crossed (H1 accepted):** pooled v13..v16 main dev-eq equal-resource arm **328 g: 119W/150D/59L (59.15%), Elo +64.28 CI95 [+36.82, +92.56], CuteChess BayesElo SPRT LLR +3.044 ≥ +2.944** (#495/#496/#497; v16 k1 s140/s144/s148 was still running ~90+ min at release commit — final 360 g pool will be archived as an addendum if/when complete). **Scope & disclosure:** this tests internal official **Stockfish dev-20261229-8af363cd** wrapped in SF-only MAXXEN (4T/512 MB MPV1 MO30, ranker off, Syzygy off) vs opponent official **Stockfish 19** (4T/512 MB MPV1, no Syzygy) at 1 s/move on UHO-200 — different Stockfish versions, equal resources, wrapper control SF19-vs-SF19 112 g = 50.45% (LLR -0.037). It is **not** a claim of superiority over full-strength Leela/full LTC Stockfish or an equal-version MAXXEN fusion uplift; local 5-piece Syzygy arm (Maxxen-only) 160 g was +37.05 Elo, LLR +0.824 (CI includes 0).
+**Status:** M7 release committed at `7c18bb36c27313eb8e4e7c9ae5f71275c5984435` (parent `73d4909`), with v16 k1 final addendum added afterwards (#513/#518, verifier PASS). **SPRT upper bound crossed (H1 accepted):** final pooled v13..v16 main dev-eq equal-resource arm **352 g: 125W/166D/61L (59.09%), Elo +63.88 CI95 [+37.74, +90.76], CuteChess BayesElo SPRT LLR +3.3415 ≥ +2.944** (v12 pure + v13..v16 main 360 g: 127/170/63, LLR +3.3330; v12 all dev + main 368 g: LLR +3.3665; v16 k1 completed after the 328 g interim crossing +3.0441 used at release; summary `v16_sfdev_pooled_summary.json` 27,087 B SHA `ebe7f130493e5123d1ec911778b35cfcd6f3142db828ce610ccb10007e81b702`, H manifest `sprt-m7-cpu-sfdev-v16-pooled`). **Scope & disclosure:** this tests internal official **Stockfish dev-20261229-8af363cd** wrapped in SF-only MAXXEN (4T/512 MB MPV1 MO30, ranker off, Syzygy off) vs opponent official **Stockfish 19** (4T/512 MB MPV1, no Syzygy) at 1 s/move on UHO-200 — different Stockfish versions, equal resources, wrapper control SF19-vs-SF19 112 g = 50.45% (LLR -0.037) / 120 g = 50.83% (LLR +0.014). It is **not** a claim of superiority over full-strength Leela/full LTC Stockfish or an equal-version MAXXEN fusion uplift; local 5-piece Syzygy arm (Maxxen-only) 160 g was +37.05 Elo, LLR +0.824 (CI includes 0).
 **Date (UTC):** 2026-12-30
 **Hardware profile:** Kaggle CPU kernels (4 vCPU Intel Xeon @ 2.00/2.20 GHz, 32 GB RAM, `enable_gpu=false`, no GPU/Lc0); local Windows Ryzen 5 5600GT (6C/12T, 7.4 GB RAM, no CUDA); CuteChess 1.5.1; UHO-200 book with `shuffle_seed=20261229`; 8 games per job (4 openings × 2 colors), `st=1.0`, `concurrency=1`, `timemargin=20000`.
 
@@ -188,9 +188,9 @@ Per-slice v15 main dev (verifier PASS #467/#478/#482/#461): s80 4/2/2 (+0.0742),
 
 ### 4.7 v16 SF-dev continuation & SPRT +2.944 crossing (commit `73d4909`; 4 kernels / 16 jobs / 128 g; slices s128..s172)
 
-Plan `gpu_sprt_v16_sfdev_cont_plan.json` SHA `5C1B4257F91375485722D8758203AAF10E3FB4FC0ACC49C881FA0CC5CC69144E`; spec `4B1E68DF...`; 16/16 dry-run; verifier PRE-AUDIT PASS #462 (plan + staged kernels). 4 kernels × (3 dev + 1 wrapper) × 8 g = 128 g; slices s128/132/136 (k0, acc1), s140/144/148 (k1, acc1), s152/156/160 (k2, acc2), s164/168/172 (k3, acc2). Verifier PASS k2 #490, k0 #492, k3 log #140 / board #497 (24/24 H manifests verified, H total 1061; independent recompute confirmed 328 g 119/150/59, +64.28 [+36.82, +92.56], LLR +3.044082 ≥ +2.944). Note e.g. #491 printed v15-main CI [+0.61,+111.65] (v14's CI) — JSON has correct v15-main CI [+2.54,+109.52] (#482).
+Plan `gpu_sprt_v16_sfdev_cont_plan.json` SHA `5C1B4257F91375485722D8758203AAF10E3FB4FC0ACC49C881FA0CC5CC69144E`; spec `4B1E68DF...`; 16/16 dry-run; verifier PRE-AUDIT PASS #462 (plan + staged kernels). 4 kernels × (3 dev + 1 wrapper) × 8 g = 128 g; slices s128/132/136 (k0, acc1), s140/144/148 (k1, acc1), s152/156/160 (k2, acc2), s164/168/172 (k3, acc2). Verifier PASS k2 #490, k0 #492, k3 log #140 / board #497 (24/24 H manifests verified, H total 1061; independent recompute confirmed interim 328 g 119/150/59, +64.28 [+36.82, +92.56], LLR +3.044082 ≥ +2.944), and k1 + final 352 g/360 g pool log #143 / board #518 (24/24 H manifests, H total 1086; independent recompute exact). Note e.g. #491 printed v15-main CI [+0.61,+111.65] (v14's CI) — JSON has correct v15-main CI [+2.54,+109.52] (#482).
 
-Verified v16 jobs (k0, k2, k3; 72 g of 96 g; k1 s140/s144/s148 running at time of writing):
+Verified v16 jobs (all 4 kernels, 16 jobs / 128 g, verifier PASS #490/#492/#497/#518):
 
 | Kernel / job | Slice | W/D/L | Elo | CuteChess LLR |
 |---|---|---:|---:|---:|
@@ -198,6 +198,10 @@ Verified v16 jobs (k0, k2, k3; 72 g of 96 g; k1 s140/s144/s148 running at time o
 | k0 dev s132 | s132 `[129,42,0,30]` | 4/2/2 | +88.74 | +0.0742 |
 | k0 dev s136 | s136 `[182,35,64,24]` | 4/0/4 | 0.00 | -0.0042 |
 | k0 wrapper s128 | s128 | 2/4/2 | 0.00 | -0.0075 |
+| k1 dev s140 | s140 `[67,55,103,173]` | 2/4/2 | 0.00 | -0.0075 |
+| k1 dev s144 | s144 `[37,76,141,127]` | 2/6/0 | +88.74 | +0.2177 |
+| k1 dev s148 | s148 `[88,97,194,28]` | 2/6/0 | +88.74 | +0.2177 |
+| k1 wrapper s140 | s140 | 3/3/2 | +43.66 | +0.0397 |
 | k2 dev s152 | s152 `[70,153,51,165]` | 2/6/0 | +88.74 | +0.2177 |
 | k2 dev s156 | s156 `[114,142,17,113]` | 1/6/1 | 0.00 | -0.0125 |
 | k2 dev s160 | s160 `[133,100,115,155]` | 3/5/0 | +136.97 | +0.2709 |
@@ -207,19 +211,22 @@ Verified v16 jobs (k0, k2, k3; 72 g of 96 g; k1 s140/s144/s148 running at time o
 | k3 dev s172 | s172 `[96,175,46,180]` | 3/5/0 | +136.97 | +0.2709 |
 | k3 wrapper s164 | s164 | 4/1/3 | +43.66 | +0.0296 |
 
-**SPRT UPPER BOUND CROSSED (+2.944) — H1 accepted on the documented fair equal-resource profile (#495/#496):**
+Per-slice k1 main dev: s140 2/4/2 (-0.0075), s144 2/6/0 (+0.2177), s148 2/6/0 (+0.2177); wrapper s140 3/3/2 (+0.0397).
 
-| Pool (interim 328 g, before v16 k1) | W/D/L | Score | Elo [95% CI] | Pooled CuteChess BayesElo LLR | Bounds ±2.944 |
+**FINAL v16 pooled summary** (`v16_sfdev_pooled_summary.json` 27,087 B, SHA `ebe7f130493e5123d1ec911778b35cfcd6f3142db828ce610ccb10007e81b702`; H manifest `sprt-m7-cpu-sfdev-v16-pooled` verified rc=0; 44 slice starts s0..s172 = 176 distinct UHO openings, 0 FEN overlaps; s176..s196 unused; verifier PASS #518):
+
+| Pool | W/D/L | Score | Elo [95% CI] | Pooled CuteChess BayesElo LLR | Bounds ±2.944 |
 |---|---:|---:|---|---:|---|
-| v16 main so far (72 g, s128..s172) | 26/36/10 | 61.11% | +78.52 [+22.99, +138.33] | +0.9178 | inside |
-| **v13..v16 main dev eq4t512 (328 g, s0..s172)** | **119/150/59** | **59.15%** | **+64.28 [+36.82, +92.56]** | **+3.0441** | **CROSSED +2.944** |
-| v12 pure + v13..v16 main (336 g; s0 repeated) | 121/154/61 | 58.93% | +62.71 [+35.60, +90.61] | +3.0382 | crossed |
-| v12 all dev + v13..v16 main (344 g; s0 repeated) | 124/157/63 | 58.87% | +62.27 [+35.42, +89.88] | +3.0733 | crossed |
-| v13..v16 wrapper control SF19-vs-SF19 (104 g) | 27/54/23 | 51.92% | +13.37 [-33.19, +60.42] | +0.1481 | inside |
-| v12..v16 wrapper control (112 g) | 28/57/27 | **50.45%** | +3.10 [-42.40, +48.71] | -0.0370 | calibrated ~50% |
+| v16 main dev eq4t512 (96 g, s128..s172) | 32/52/12 | 60.42% | +73.46 [+27.43, +122.19] | +1.2565 | inside |
+| v16 wrapper control SF19-vs-SF19 (32 g) | 10/14/8 | 53.13% | +21.74 [-70.65, +117.40] | +0.0773 | inside |
+| **v13..v16 main dev eq4t512 (352 g, s0..s172)** | **125/166/61** | **59.09%** | **+63.88 [+37.74, +90.76]** | **+3.3415** | **CROSSED +2.944** |
+| v12 pure + v13..v16 main (360 g; s0 repeated) | 127/170/63 | 58.89% | +62.43 [+36.58, +88.98] | +3.3330 | crossed |
+| v12 all dev + v13..v16 main (368 g; s0 repeated) | 130/173/65 | 58.83% | +62.02 [+36.40, +88.32] | +3.3665 | crossed |
+| v13..v16 wrapper control SF19-vs-SF19 (112 g) | 30/57/25 | 52.23% | +15.52 [-29.76, +61.34] | +0.1970 | inside |
+| v12..v16 wrapper control (120 g) | 31/60/29 | **50.83%** | +5.79 [-38.49, +50.27] | +0.0144 | calibrated ~50% |
+| v12..v16 wholemachine (32 g; opp 2T/128) | 10/17/5 | 57.81% | +54.74 [-27.30, +143.45] | +0.2824 | inside |
 
-- Per embedded stop rule: **no v17 pushed**; spare slices s176..s196 (24 openings, positions 176..199) remain unused, so v13..v16 cover 41 slice starts s0..s172 = 164 distinct UHO openings with 0 FEN overlaps.
-- acc1 v16 k1 (s140/s144/s148 + wrapper s140) was already running when +2.944 crossed (pushed 11:14, still RUNNING ~90+ min at release commit); the stop rule was already satisfied on the verified 328 g pool (119W/150D/59L, LLR +3.044 ≥ +2.944, #495/#497). Final 360 g / 128 g v16 pool numbers will be archived as an addendum if and when k1 completes and is validated/verified; they do not change the H1 acceptance above.
+- Per embedded stop rule: **no v17 pushed**; spare slices s176..s196 (24 openings, positions 176..199) remain unused, so v13..v16 cover 44 slice starts s0..s172 = 176 distinct UHO openings with 0 FEN overlaps. The interim 328 g crossing (+3.0441) occurred while k1 was still running; k1 completed cleanly (94m31s, 32 g) and strengthened the final 352 g pool to **LLR +3.3415** (360 g with v12 pure: +3.3330).
 - This H1 acceptance applies strictly to **internal official Stockfish dev-20261229-8af363cd (4T/512 MB MPV1 MO30, ranker off, Syzygy off) vs opponent official Stockfish 19 (4T/512 MB MPV1, no Syzygy)** at st=1.0 on Kaggle 4 vCPU, UHO-200 seed 20261229 slices s0..s172. Different Stockfish versions (newer official dev build vs SF19); not same-version, not full LTC, not vs full-strength Leela/full Syzygy Stockfish.
 
 ---
@@ -282,8 +289,8 @@ Full local arm submitted summary `stage/m5_sprt/local_sf_only/local_sfdev_mpv1_s
 
 ## 7. Honest Caveats & Open Items
 
-- **Disclosure — internal SF dev vs opponent SF19:** all dev-arm comparisons run internal official **Stockfish dev-20261229-8af363cd** against opponent official **Stockfish 19** (not same-version). The SPRT H1 acceptance (pooled v13..v16 main 328 g, +64.28 Elo, LLR +3.044 ≥ +2.944) applies to this documented equal-resource profile only: 1 s/move, UHO-200 seed 20261229 slices s0..s172 (164 distinct openings, 0 overlaps, no Syzygy on either side), 4T/512 MB MPV1 MO30, ranker off, on Kaggle 4 vCPU. It reflects at minimum an official Stockfish version difference (newer dev build vs SF19); it is **not** a claim that MAXXEN fusion beats same-version Stockfish or full-strength Leela/full-LTC Stockfish. Wrapper control arms (internal SF19 vs opponent SF19) calibrate pairing: v13..v16 wrapper 104 g is 27W/54D/23L (51.92%, LLR +0.148) and v12..v16 wrapper 112 g is 28W/57D/27L (50.45%, LLR -0.037).
-- **SPRT crossing & scope:** pooled v13..v16 main dev-eq 328 g reached **59.15%, +64.28 Elo CI95 [+36.82, +92.56], CuteChess BayesElo LLR +3.044**, crossing +2.944 per the embedded stop rule (#495/#496/#497; no v17 pushed, spare s176..s196 unused). v16 k1 (s140/s144/s148 + wrapper s140) was already running at the release commit (~90+ min) and will be archived as an addendum if/when validated/verified. Local 160 g Syzygy arm (Maxxen-only 5-piece vs opponent no-Syzygy) is +37.05 Elo, LLR +0.824 (inside ±2.944, CI includes 0 → directional only); local paired 40 g comparison LLRs are +0.544 vs +0.062 (directional only). The 160 g local arm and the 328 g Kaggle kernel arm are separate arms and are not pooled together.
+- **Disclosure — internal SF dev vs opponent SF19:** all dev-arm comparisons run internal official **Stockfish dev-20261229-8af363cd** against opponent official **Stockfish 19** (not same-version). The SPRT H1 acceptance (final pooled v13..v16 main 352 g, +63.88 Elo, LLR +3.3415 ≥ +2.944; 360 g with v12 pure +3.3330) applies to this documented equal-resource profile only: 1 s/move, UHO-200 seed 20261229 slices s0..s172 (176 distinct openings, 0 overlaps, no Syzygy on either side), 4T/512 MB MPV1 MO30, ranker off, on Kaggle 4 vCPU. It reflects at minimum an official Stockfish version difference (newer dev build vs SF19); it is **not** a claim that MAXXEN fusion beats same-version Stockfish or full-strength Leela/full-LTC Stockfish. Wrapper control arms calibrate pairing: v13..v16 wrapper 112 g is 30W/57D/25L (52.23%, LLR +0.1970) and v12..v16 wrapper 120 g is 31W/60D/29L (50.83%, LLR +0.0144).
+- **SPRT crossing & scope:** final pooled v13..v16 main dev-eq 352 g reached **59.09%, +63.88 Elo CI95 [+37.74, +90.76], CuteChess BayesElo LLR +3.3415**, crossing +2.944 per the embedded stop rule (interim 328 g +3.0441 at #495/#496/#497; final k1 addendum #513/#518; no v17 pushed, spare s176..s196 unused). Local 160 g Syzygy arm (Maxxen-only 5-piece vs opponent no-Syzygy) is +37.05 Elo, LLR +0.824 (inside ±2.944, CI includes 0 → directional only); local paired 40 g comparison LLRs are +0.544 vs +0.062 (directional only). The 160 g local arm and the 352 g Kaggle kernel arm are separate arms and are not pooled together.
 - **Syzygy asymmetry:** local arm A/B and v12 local jobs use 5-piece Syzygy on Maxxen only vs opponent SF19 no-Syzygy; this is an arm definition, and Syzygy root fusion (`syz_used`) accounts for 16.3% of moves across the 160 g local arm (13.7% in the 64 g subset), not a pure-strength measure. Kaggle CPU arms (v11/v12/v13/v14/v15/v16) have Syzygy OFF on both sides.
 - **Resource fairness:** Kaggle kernels use 4 vCPU 2.00–2.20 GHz with `concurrency=1`; equal-resource arms are 4T/512 MB MPV1 vs SF19 4T/512 MB MPV1, with `move_overhead_ms=30`. Wrapper control v11 had 35.9% for SF19-internal SF-only fusion, showing fusion/wrapper overhead does not inflate results. Local Ryzen runs 4T+4T on 6C/12T, a CPU-contention caveat; `timemargin=20000` and quiet CPU were required to avoid OS-contention timeouts.
 - **8-game jobs:** per-slice n=8 is noisy (Elo CI ±~200); pooled slices (v13 64 g, v14 96 g, v15 96 g, v16 96 g main, local 160 g) give meaningful direction. Negative slices are reported honestly: e.g. v13 s20 was 4W/3D/1L (+136.97, LLR +0.1417) while local MPV1+Syzygy s20 was 3W/1D/4L (-43.66, LLR -0.0389); v14 dev s72 was 1/5/2 (-43.66, LLR -0.0795); local s52 was 0W/7D/1L (-43.66, LLR -0.1763).

@@ -296,6 +296,13 @@ bool UciEngine::handshakeAndConfigure(std::string& err) {
         }
         setOptionIfSupported("UCI_ShowWDL", "true");
         setOptionIfSupported("ScoreType", "centipawn");
+    } else if (name_ == "triumviratus") {
+        if (cfg_.threads > 0) setOptionIfSupported("Threads", std::to_string(cfg_.threads));
+        if (cfg_.hash_mb > 0) setOptionIfSupported("Hash", std::to_string(cfg_.hash_mb));
+        if (cfg_.multipv > 0) setOptionIfSupported("MultiPV", std::to_string(cfg_.multipv));
+        if (cfg_.move_overhead_ms >= 0) setOptionIfSupported("Move Overhead", std::to_string(cfg_.move_overhead_ms));
+        setOptionIfSupported("UCI_ShowWDL", "true");
+        if (!cfg_.eval_file.empty()) setOptionIfSupported("EvalFile", cfg_.eval_file);
     }
     // Syzygy tablebases (shared by Stockfish and Lc0; each option is sent only
     // if the engine advertises support and the configured directory exists).

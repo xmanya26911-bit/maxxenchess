@@ -383,6 +383,127 @@ def main() -> int:
               "sf-eval-file sets engines.stockfish.eval_file")
         check(Path(do["internal_sf_eval_file"]).resolve() == dev_nnue.resolve(),
               "dry_run internal_sf_eval_file resolved")
+
+        # 4I) M8 Triumvirate: config/maxxen_triumvirate.toml + maxxen_vs_tri
+        #     matchup, generic --opp-exe/--opp-name/--opp-file support, and
+        #     engines.triumviratus/new fusion keys in effective_configs summary.
+        tri_linux = ROOT / "stage" / "tri_9.0" / "Triumviratus_9.0_linux_avx2"
+        tri_win = rs.TRI_EXE
+
+        # Overlay merge + effective summary includes engines.triumviratus and
+        # new fusion keys.
+        tri_overlay = (
+            '[engines.triumviratus]\n'
+            'enabled = true\n'
+            'threads = 2\nhash_mb = 512\nmultipv = 3\nmove_overhead_ms = 30\n'
+            'syzygy_probe_depth = 1\nsyzygy_50move_rule = 1\n\n'
+            '[fusion]\n'
+            'mode = "triumvirate"\nuse_tri_wdl = true\n'
+            'w_tri_middlegame = 0.40\ntri_missing_penalty = 0.10\n'
+            'tri_agreement_bonus = 0.02\ntri_ranker_compat = true\n'
+        )
+        merged_tri = rs.merge_toml_text(
+            (ROOT / "config" / "maxxen_triumvirate.toml").read_text(encoding="utf-8"),
+            [tri_overlay],
+        )
+        tri_cfg = tmpdir / "tri_merge_test.toml"
+        tri_cfg.write_text(merged_tri, encoding="utf-8")
+        tri_summ = rs.effective_config_summary(tri_cfg)
+        check(tri_summ["engines.triumviratus"]["threads"] == "2", "tri summary threads")
+        check(tri_summ["engines.triumviratus"]["multipv"] == "3", "tri summary multipv override")
+        check(tri_summ["engines.triumviratus"]["syzygy_probe_depth"] == "1", "tri summary probe depth")
+        check(tri_summ["fusion"]["mode"] == '"triumvirate"', "tri summary fusion mode")
+        check(tri_summ["fusion"]["use_tri_wdl"] == "true", "tri summary use_tri_wdl")
+        check(tri_summ["fusion"]["w_tri_middlegame"] == "0.40", "tri summary w_tri_middlegame")
+        check(tri_summ["fusion"]["tri_missing_penalty"] == "0.10", "tri summary tri_missing_penalty")
+        check(tri_summ["fusion"]["tri_agreement_bonus"] == "0.02", "tri summary tri_agreement_bonus")
+        check(tri_summ["fusion"]["tri_ranker_compat"] == "true", "tri summary tri_ranker_compat")
+
+        name_p = "_test_m8_maxxen_vs_tri"
+        created.append(ROOT / "bench" / "results" / name_p)
+        dp = dry_run([
+            "--name", name_p, "--matchup", "maxxen_vs_tri", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_triumvirate.toml"),
+            "--internal-sf-exe", str(dev_win),
+            "--internal-tri-exe", str(tri_linux),
+            "--tri-threads", "2", "--tri-hash", "512", "--tri-multipv", "2",
+            "--opp-exe", str(tri_linux), "--opp-name", "Triumviratus9",
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512", "--opp-sf-option", "MultiPV=1",
+            "--syzygy-dir", "", "--opp-syzygy-dir", "",
+        ])
+        eff_p = dp["effective_configs"]["maxxen_a.toml"]
+        check(dp["matchup"] == "maxxen_vs_tri", "maxxen_vs_tri matchup echoed")
+        check(dp["opponent_kind"] == "triumviratus", "opponent_kind triumviratus")
+        check(Path(dp["opponent_exe"]).resolve() == tri_linux.resolve(), "opponent_exe = --opp-exe tri")
+        check(dp["opponent_name"] == "Triumviratus9", "opponent_name override")
+        check(Path(dp["internal_tri_exe"]).resolve() == tri_linux.resolve(), "internal_tri_exe resolved")
+        check(eff_p["fusion"]["mode"] == '"triumvirate"', "maxxen_a.toml fusion mode triumvirate")
+        check(eff_p["engines.triumviratus"]["enabled"] == "true", "tri enabled in maxxen_a.toml")
+        check(Path(json.loads(eff_p["engines.triumviratus"]["path"])).resolve() == tri_linux.resolve(),
+              "--internal-tri-exe overrides tri path")
+        check(eff_p["engines.triumviratus"]["threads"] == "2" and
+              eff_p["engines.triumviratus"]["hash_mb"] == "512" and
+              eff_p["engines.triumviratus"]["multipv"] == "2", "tri threads/hash/multipv")
+        check(eff_p["engines.stockfish"]["threads"] == "2" and
+              eff_p["engines.stockfish"]["hash_mb"] == "512", "tri profile internal SF 2T/512")
+        check(eff_p["engines.lc0"]["enabled"] == "false", "tri profile lc0 disabled")
+        check(eff_p["ranker"]["enabled"] == "false", "tri profile ranker disabled")
+        check(eff_p["fusion"]["w_sf_middlegame"] == "0.55" and
+              eff_p["fusion"]["w_tri_middlegame"] == "0.45", "tri profile weights")
+        check(eff_p["fusion"]["tri_agreement_bonus"] == "0.01" and
+              eff_p["fusion"]["tri_ranker_compat"] == "false", "tri fusion knobs")
+        check(eff_p["fusion"]["syzygy_dir"] == '""', "tri --syzygy-dir override")
+        check(any("Triumviratus9" in str(x) for x in dp["cmd"]), "cmd has Triumviratus9 opponent name")
+        check(any("MultiPV=1" in str(x) for x in dp["cmd"]), "cmd has opponent MultiPV=1")
+        check(any(str(tri_linux) in str(x) for x in dp["cmd"]), "cmd opponent uses tri_linux")
+        check(Path(json.loads(eff_p["engines.stockfish"]["path"])).resolve() == dev_win.resolve(),
+              "config internal SF dev")
+
+        # SF-dev wrapper vs Tri 9.0: internal SF dev 4T, base maxxen_sf_dev.toml,
+        # opponent Tri default TRI_EXE, Syzygy off.
+        name_q = "_test_m8_sfdev_vs_tri"
+        created.append(ROOT / "bench" / "results" / name_q)
+        dq = dry_run([
+            "--name", name_q, "--matchup", "maxxen_vs_tri", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_sf_dev.toml"),
+            "--internal-sf-exe", str(dev_win),
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512", "--opp-sf-option", "MultiPV=1",
+            "--syzygy-dir", "", "--opp-syzygy-dir", "",
+        ])
+        eff_q = dq["effective_configs"]["maxxen_a.toml"]
+        check(dq["opponent_kind"] == "triumviratus", "sfdev_vs_tri opponent_kind")
+        check(Path(dq["opponent_exe"]).resolve() == tri_win.resolve(), "sfdev_vs_tri default opponent TRI_EXE")
+        check(dq["opponent_name"] == "Triumviratus9", "sfdev_vs_tri default opp name")
+        check(eff_q["engines.lc0"]["enabled"] == "false" and eff_q["ranker"]["enabled"] == "false",
+              "sfdev_vs_tri lc0/ranker off")
+        check(eff_q["engines.stockfish"]["multipv"] == "1", "sfdev_vs_tri internal SF MPV1")
+        check(eff_q["fusion"]["syzygy_dir"] == '""', "sfdev_vs_tri syzygy off")
+
+        # Generic opponent --matchup maxxen_vs_opp with --opp-file EvalFile.
+        name_r = "_test_m8_vs_opp_generic"
+        created.append(ROOT / "bench" / "results" / name_r)
+        dr = dry_run([
+            "--name", name_r, "--matchup", "maxxen_vs_opp", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_triumvirate.toml"),
+            "--internal-sf-exe", str(dev_win),
+            "--internal-tri-exe", str(tri_win),
+            "--opp-exe", str(dev_win), "--opp-name", "LatestSF",
+            "--opp-file", str(dev_nnue),
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512", "--opp-sf-option", "MultiPV=1",
+            "--syzygy-dir", "", "--opp-syzygy-dir", "",
+        ])
+        check(dr["opponent_kind"] == "generic", "generic opponent_kind")
+        check(dr["opponent_name"] == "LatestSF", "generic opponent_name")
+        check(Path(dr["opponent_exe"]).resolve() == dev_win.resolve(), "generic opponent_exe")
+        check(Path(dr["opponent_file"]).resolve() == dev_nnue.resolve(), "generic opponent_file")
+        check(dr["opp_sf_options"].get("EvalFile") == str(dev_nnue.resolve()) or
+              Path(dr["opp_sf_options"].get("EvalFile", "")).resolve() == dev_nnue.resolve(),
+              "opp EvalFile option set from --opp-file")
+        check(any("option.EvalFile=" in str(x) for x in dr["cmd"]), "cmd has option.EvalFile")
+        check(any("option.MultiPV=1" in str(x) for x in dr["cmd"]), "cmd has generic MultiPV=1")
     finally:
         for p in created:
             shutil.rmtree(p, ignore_errors=True)

@@ -58,6 +58,11 @@ private:
                               const std::string& gameId,
                               int moveIndex,
                               const std::atomic<bool>& stopRequested);
+    SearchResult searchTriumvirate(const GoParams& params,
+                                   const std::string& positionCmd,
+                                   const std::string& gameId,
+                                   int moveIndex,
+                                   const std::atomic<bool>& stopRequested);
     SearchResult tryFallback(UciEngine* eng,
                              const EngineConfig& ecfg,
                              const std::string& positionCmd,
@@ -72,6 +77,7 @@ private:
     std::string primary_;
     std::unique_ptr<UciEngine> sf_;
     std::unique_ptr<UciEngine> lc0_;
+    std::unique_ptr<UciEngine> tri_;
     DisagreementLogger logger_;
     RankerModel rankerModel_;
     bool rankerLoaded_ = false;

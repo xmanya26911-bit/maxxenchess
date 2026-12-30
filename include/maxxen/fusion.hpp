@@ -9,11 +9,12 @@
 namespace maxxen {
 
 struct FusionConfig {
-    std::string mode = "hybrid";  // hybrid | stockfish_only | lc0_only
+    std::string mode = "hybrid";  // hybrid | stockfish_only | lc0_only | triumvirate | single
     int disagreementEvalGapCp = 80;
     bool consensusEarlyStop = false;
     bool useSfWdl = false;        // optional SF WDL scale alignment (default false preserves M4/GPU v4)
     bool useLc0Cp = false;        // optional Lc0 cp+logistic instead of Lc0 WDL (default false)
+    bool useTriWdl = false;       // optional Triumviratus WDL expected score (default false = cp logistic)
     double missingPenalty = 0.08; // probability penalty for candidate absent from an engine
     bool missingPenaltyClamp = false;  // cap missing-engine score at engine's last ranked score
     bool sfMpv1Compat = false;    // opt-in SF MPV1 forcing-move tactical classification (T1 only)
@@ -30,6 +31,16 @@ struct FusionConfig {
     double wLc0Tactical = 0.20;
     double wSfEndgame = 0.70;
     double wLc0Endgame = 0.30;
+
+    // Triumvirate (SF + Triumviratus + optional Lc0) phase weights & knobs.
+    // Defaults do not affect hybrid/single/lc0_only fusion behavior.
+    double wTriOpening = 0.50;
+    double wTriMiddlegame = 0.50;
+    double wTriTactical = 0.35;
+    double wTriEndgame = 0.45;
+    double triMissingPenalty = -1.0;  // <0 = reuse missingPenalty
+    double triAgreementBonus = 0.01;
+    bool triRankerCompat = false;     // opt-in old Lc0-trained ranker in triumvirate mode
 
     bool rankerEnabled = false;
     std::string rankerModelPath;
@@ -85,6 +96,22 @@ struct FusedCandidate {
     double sfScore = 0.5;
     double lc0Score = 0.5;
     double lc0Q = 0.5;
+
+    // Triumviratus (third engine) candidate fields; additive, default unset.
+    bool inTri = false;
+    bool triTop = false;
+    int triRank = 0;
+    bool triHasCp = false;
+    int triCp = 0;
+    bool triHasMate = false;
+    int triMate = 0;
+    int triDepth = 0;
+    int64_t triNodes = 0;
+    bool triHasWdl = false;
+    double triWdl[3] = {0.0, 0.0, 0.0};
+    std::vector<std::string> triPv;
+    double triScore = 0.5;
+
     bool syzHas = false;
     int syzWdl = 0;   // mover POV: -2..+2
     int syzDtz = 0;   // mover POV DTZ
@@ -108,6 +135,9 @@ struct FusionDecision {
     std::string disagreementReason;
     double weightSf = 0.5;
     double weightLc0 = 0.5;
+    double weightTri = 0.0;
+    bool triAvailable = false;
+    bool triumvirateMode = false;
     double rankerWeight = 0.0;
     bool rankerUsed = false;
     bool syzygyUsed = false;
@@ -126,6 +156,15 @@ PositionFeatures extractPositionFeatures(const std::string& positionCmd, std::st
 FusionDecision fuseCandidates(const PositionFeatures& pos,
                               const SearchResult& sf,
                               const SearchResult& lc0,
+                              const FusionConfig& cfg,
+                              const RankerModel* ranker = nullptr,
+                              const SyzygyTablebase* syzygy = nullptr);
+
+// Triumvirate overload: SF + Triumviratus (+ optional Lc0 when lc0.ok).
+FusionDecision fuseCandidates(const PositionFeatures& pos,
+                              const SearchResult& sf,
+                              const SearchResult& lc0,
+                              const SearchResult& tri,
                               const FusionConfig& cfg,
                               const RankerModel* ranker = nullptr,
                               const SyzygyTablebase* syzygy = nullptr);

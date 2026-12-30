@@ -150,10 +150,24 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.lc0.syzygy_probe_depth = -1;
     cfg.lc0.syzygy_50move_rule = -1;
 
+    cfg.triumviratus.name = "triumviratus";
+    cfg.triumviratus.enabled = false;
+    cfg.triumviratus.path = resolvePath(home, "engines/triumviratus/Triumviratus_9.0_windows_universal.exe");
+    cfg.triumviratus.threads = 1;
+    cfg.triumviratus.hash_mb = 512;
+    cfg.triumviratus.multipv = 1;
+    cfg.triumviratus.move_overhead_ms = 30;
+    cfg.triumviratus.ready_timeout_ms = 30000;
+    cfg.triumviratus.search_grace_ms = 1000;
+    cfg.triumviratus.syzygy_probe_depth = -1;
+    cfg.triumviratus.syzygy_50move_rule = -1;
+
     cfg.syzygy_dir = resolvePath(home, "bench/syzygy");
     cfg.syzygy_pieces = 5;
     cfg.stockfish.syzygy_dir = cfg.syzygy_dir;
     cfg.stockfish.syzygy_pieces = cfg.syzygy_pieces;
+    cfg.triumviratus.syzygy_dir = cfg.syzygy_dir;
+    cfg.triumviratus.syzygy_pieces = cfg.syzygy_pieces;
 
     // Fusion + data defaults
     cfg.fusion.mode = "hybrid";
@@ -166,6 +180,7 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.fusion.sfMpv1Compat = false;
     cfg.fusion.sfMpv1TrustPenalty = 0.0;
     cfg.fusion.sfMpv1TrustCp = 100;
+    cfg.fusion.useTriWdl = false;
     cfg.fusion.tacticalMarginCp = 90;
     cfg.fusion.tacticalFloorCp = 300;
     cfg.fusion.wSfOpening = 0.50;
@@ -176,6 +191,13 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.fusion.wLc0Tactical = 0.20;
     cfg.fusion.wSfEndgame = 0.70;
     cfg.fusion.wLc0Endgame = 0.30;
+    cfg.fusion.wTriOpening = 0.50;
+    cfg.fusion.wTriMiddlegame = 0.50;
+    cfg.fusion.wTriTactical = 0.35;
+    cfg.fusion.wTriEndgame = 0.45;
+    cfg.fusion.triMissingPenalty = -1.0;
+    cfg.fusion.triAgreementBonus = 0.01;
+    cfg.fusion.triRankerCompat = false;
     cfg.fusion.rankerEnabled = true;
     cfg.fusion.rankerModelPath = resolvePath(home, "models/maxxen1.0.0.ranker");
     cfg.fusion.rankerWeight = 0.25;
@@ -228,11 +250,27 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["engines.lc0.syzygy_probe_depth"] = static_cast<long long>(-1);
     kv["engines.lc0.syzygy_50move_rule"] = static_cast<long long>(-1);
 
+    kv["engines.triumviratus.enabled"] = cfg.triumviratus.enabled;
+    kv["engines.triumviratus.path"] = std::filesystem::path(cfg.triumviratus.path).generic_string();
+    kv["engines.triumviratus.args"] = std::vector<std::string>{};
+    kv["engines.triumviratus.threads"] = static_cast<long long>(cfg.triumviratus.threads);
+    kv["engines.triumviratus.hash_mb"] = static_cast<long long>(cfg.triumviratus.hash_mb);
+    kv["engines.triumviratus.multipv"] = static_cast<long long>(cfg.triumviratus.multipv);
+    kv["engines.triumviratus.move_overhead_ms"] = static_cast<long long>(cfg.triumviratus.move_overhead_ms);
+    kv["engines.triumviratus.ready_timeout_ms"] = static_cast<long long>(cfg.triumviratus.ready_timeout_ms);
+    kv["engines.triumviratus.search_grace_ms"] = static_cast<long long>(cfg.triumviratus.search_grace_ms);
+    kv["engines.triumviratus.eval_file"] = std::string("");
+    kv["engines.triumviratus.syzygy_dir"] = std::string("");
+    kv["engines.triumviratus.syzygy_pieces"] = static_cast<long long>(-1);
+    kv["engines.triumviratus.syzygy_probe_depth"] = static_cast<long long>(-1);
+    kv["engines.triumviratus.syzygy_50move_rule"] = static_cast<long long>(-1);
+
     kv["fusion.mode"] = cfg.fusion.mode;
     kv["fusion.disagreement_eval_gap_cp"] = static_cast<long long>(cfg.fusion.disagreementEvalGapCp);
     kv["fusion.consensus_early_stop"] = cfg.fusion.consensusEarlyStop;
     kv["fusion.use_sf_wdl"] = cfg.fusion.useSfWdl;
     kv["fusion.use_lc0_cp"] = cfg.fusion.useLc0Cp;
+    kv["fusion.use_tri_wdl"] = cfg.fusion.useTriWdl;
     kv["fusion.missing_penalty"] = cfg.fusion.missingPenalty;
     kv["fusion.missing_penalty_clamp"] = cfg.fusion.missingPenaltyClamp;
     kv["fusion.sf_mpv1_compat"] = cfg.fusion.sfMpv1Compat;
@@ -248,6 +286,13 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["fusion.w_lc0_tactical"] = cfg.fusion.wLc0Tactical;
     kv["fusion.w_sf_endgame"] = cfg.fusion.wSfEndgame;
     kv["fusion.w_lc0_endgame"] = cfg.fusion.wLc0Endgame;
+    kv["fusion.w_tri_opening"] = cfg.fusion.wTriOpening;
+    kv["fusion.w_tri_middlegame"] = cfg.fusion.wTriMiddlegame;
+    kv["fusion.w_tri_tactical"] = cfg.fusion.wTriTactical;
+    kv["fusion.w_tri_endgame"] = cfg.fusion.wTriEndgame;
+    kv["fusion.tri_missing_penalty"] = cfg.fusion.triMissingPenalty;
+    kv["fusion.tri_agreement_bonus"] = cfg.fusion.triAgreementBonus;
+    kv["fusion.tri_ranker_compat"] = cfg.fusion.triRankerCompat;
     kv["fusion.syzygy_dir"] = std::string("bench/syzygy");
     kv["fusion.syzygy_pieces"] = static_cast<long long>(5);
 
@@ -391,12 +436,37 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getInt("engines.lc0.syzygy_probe_depth", cfg.lc0.syzygy_probe_depth);
     getInt("engines.lc0.syzygy_50move_rule", cfg.lc0.syzygy_50move_rule);
 
+    // Triumviratus (third engine; disabled by default)
+    getBool("engines.triumviratus.enabled", cfg.triumviratus.enabled);
+    std::string triPath, triEval;
+    getString("engines.triumviratus.path", triPath);
+    std::vector<std::string> triArgs;
+    getArgs("engines.triumviratus.args", triArgs);
+    cfg.triumviratus.path = resolveOptionalPath(home, triPath);
+    cfg.triumviratus.args.clear();
+    for (const auto& a : triArgs) cfg.triumviratus.args.push_back(expandVars(a, home));
+    getInt("engines.triumviratus.threads", cfg.triumviratus.threads);
+    getInt("engines.triumviratus.hash_mb", cfg.triumviratus.hash_mb);
+    getInt("engines.triumviratus.multipv", cfg.triumviratus.multipv);
+    getInt("engines.triumviratus.move_overhead_ms", cfg.triumviratus.move_overhead_ms);
+    getInt("engines.triumviratus.ready_timeout_ms", cfg.triumviratus.ready_timeout_ms);
+    getInt("engines.triumviratus.search_grace_ms", cfg.triumviratus.search_grace_ms);
+    getString("engines.triumviratus.eval_file", triEval);
+    cfg.triumviratus.eval_file = resolveOptionalPath(home, triEval);
+    std::string triSyzDir;
+    getString("engines.triumviratus.syzygy_dir", triSyzDir);
+    int triSyzPieces = -1;
+    getInt("engines.triumviratus.syzygy_pieces", triSyzPieces);
+    getInt("engines.triumviratus.syzygy_probe_depth", cfg.triumviratus.syzygy_probe_depth);
+    getInt("engines.triumviratus.syzygy_50move_rule", cfg.triumviratus.syzygy_50move_rule);
+
     // Fusion
     getString("fusion.mode", cfg.fusion.mode);
     getInt("fusion.disagreement_eval_gap_cp", cfg.fusion.disagreementEvalGapCp);
     getBool("fusion.consensus_early_stop", cfg.fusion.consensusEarlyStop);
     getBool("fusion.use_sf_wdl", cfg.fusion.useSfWdl);
     getBool("fusion.use_lc0_cp", cfg.fusion.useLc0Cp);
+    getBool("fusion.use_tri_wdl", cfg.fusion.useTriWdl);
     getDouble("fusion.missing_penalty", cfg.fusion.missingPenalty);
     getBool("fusion.missing_penalty_clamp", cfg.fusion.missingPenaltyClamp);
     getBool("fusion.sf_mpv1_compat", cfg.fusion.sfMpv1Compat);
@@ -412,6 +482,13 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getDouble("fusion.w_lc0_tactical", cfg.fusion.wLc0Tactical);
     getDouble("fusion.w_sf_endgame", cfg.fusion.wSfEndgame);
     getDouble("fusion.w_lc0_endgame", cfg.fusion.wLc0Endgame);
+    getDouble("fusion.w_tri_opening", cfg.fusion.wTriOpening);
+    getDouble("fusion.w_tri_middlegame", cfg.fusion.wTriMiddlegame);
+    getDouble("fusion.w_tri_tactical", cfg.fusion.wTriTactical);
+    getDouble("fusion.w_tri_endgame", cfg.fusion.wTriEndgame);
+    getDouble("fusion.tri_missing_penalty", cfg.fusion.triMissingPenalty);
+    getDouble("fusion.tri_agreement_bonus", cfg.fusion.triAgreementBonus);
+    getBool("fusion.tri_ranker_compat", cfg.fusion.triRankerCompat);
 
     std::string syzDir;
     getString("fusion.syzygy_dir", syzDir);
@@ -419,6 +496,8 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.syzygy_dir = resolveOptionalPath(home, syzDir);
     cfg.stockfish.syzygy_dir = cfg.syzygy_dir;
     cfg.stockfish.syzygy_pieces = cfg.syzygy_pieces;
+    cfg.triumviratus.syzygy_dir = cfg.syzygy_dir;
+    cfg.triumviratus.syzygy_pieces = cfg.syzygy_pieces;
     // Optional explicit Stockfish Syzygy overrides under [engines.stockfish]
     // (fall back to [fusion] values when unset/empty for backwards compat).
     if (!sfSyzDir.empty()) {
@@ -426,6 +505,13 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     }
     if (sfSyzPieces >= 0) {
         cfg.stockfish.syzygy_pieces = sfSyzPieces;
+    }
+    // Optional explicit Triumviratus Syzygy overrides under [engines.triumviratus].
+    if (!triSyzDir.empty()) {
+        cfg.triumviratus.syzygy_dir = resolveOptionalPath(home, triSyzDir);
+    }
+    if (triSyzPieces >= 0) {
+        cfg.triumviratus.syzygy_pieces = triSyzPieces;
     }
 
     // Ranker
@@ -447,6 +533,7 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
 
     cfg.stockfish.name = "stockfish";
     cfg.lc0.name = "lc0";
+    cfg.triumviratus.name = "triumviratus";
     return cfg;
 }
 

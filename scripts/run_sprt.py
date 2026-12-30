@@ -18,6 +18,7 @@ HOME = Path(os.environ.get("MAXXEN_HOME", r"D:\MAXXENCHESS" if os.name == "nt" e
 CUTECHESS = HOME / "bench" / "cutechess" / "cutechess-1.5.1-win64" / "cutechess-cli.exe"
 MAXXEN_EXE = HOME / "build" / "maxxen-1.0.0.exe"
 SF_EXE = HOME / "engines" / "stockfish-19" / "stockfish.exe"
+TRI_EXE = HOME / "engines" / "triumviratus" / "Triumviratus_9.0_windows_universal.exe"
 LC0_EXE = HOME / "engines" / "lc0" / "onnx-dml" / "lc0.exe"
 BASE_CONFIG = HOME / "config" / "maxxen.toml"
 GPU_CONFIG = HOME / "config" / "maxxen_gpu.toml"
@@ -27,7 +28,7 @@ UHO200_BOOK = HOME / "bench" / "books" / "uho_200.epd"
 LAKE_SYNC = HOME / "scripts" / "lake_sync.py"
 DEFAULT_LC0_WEIGHTS = HOME / "engines" / "lc0" / "t1-256x10-distilled-swa-2432500.pb.gz"
 
-SUMMARY_SECTIONS = {"engine", "engines.stockfish", "engines.lc0", "fusion", "ranker"}
+SUMMARY_SECTIONS = {"engine", "engines.stockfish", "engines.lc0", "engines.triumviratus", "fusion", "ranker"}
 SUMMARY_KEYS = {
     ("engine", "primary"),
     ("engine", "move_overhead_ms"),
@@ -55,11 +56,25 @@ SUMMARY_KEYS = {
     ("engines.lc0", "syzygy_dir"),
     ("engines.lc0", "syzygy_probe_depth"),
     ("engines.lc0", "syzygy_50move_rule"),
+    ("engines.triumviratus", "enabled"),
+    ("engines.triumviratus", "path"),
+    ("engines.triumviratus", "eval_file"),
+    ("engines.triumviratus", "threads"),
+    ("engines.triumviratus", "hash_mb"),
+    ("engines.triumviratus", "multipv"),
+    ("engines.triumviratus", "move_overhead_ms"),
+    ("engines.triumviratus", "ready_timeout_ms"),
+    ("engines.triumviratus", "search_grace_ms"),
+    ("engines.triumviratus", "syzygy_dir"),
+    ("engines.triumviratus", "syzygy_pieces"),
+    ("engines.triumviratus", "syzygy_probe_depth"),
+    ("engines.triumviratus", "syzygy_50move_rule"),
     ("fusion", "mode"),
     ("fusion", "disagreement_eval_gap_cp"),
     ("fusion", "consensus_early_stop"),
     ("fusion", "use_sf_wdl"),
     ("fusion", "use_lc0_cp"),
+    ("fusion", "use_tri_wdl"),
     ("fusion", "missing_penalty"),
     ("fusion", "missing_penalty_clamp"),
     ("fusion", "sf_mpv1_compat"),
@@ -75,6 +90,13 @@ SUMMARY_KEYS = {
     ("fusion", "w_lc0_tactical"),
     ("fusion", "w_sf_endgame"),
     ("fusion", "w_lc0_endgame"),
+    ("fusion", "w_tri_opening"),
+    ("fusion", "w_tri_middlegame"),
+    ("fusion", "w_tri_tactical"),
+    ("fusion", "w_tri_endgame"),
+    ("fusion", "tri_missing_penalty"),
+    ("fusion", "tri_agreement_bonus"),
+    ("fusion", "tri_ranker_compat"),
     ("fusion", "syzygy_dir"),
     ("fusion", "syzygy_pieces"),
     ("ranker", "enabled"),
@@ -204,6 +226,13 @@ def make_config(
     sf_hash: int | None = None,
     sf_path: str | None = None,
     sf_eval_file: str | None = None,
+    tri_enabled: bool | None = None,
+    tri_threads: int | None = None,
+    tri_hash: int | None = None,
+    tri_multipv: int | None = None,
+    tri_path: str | None = None,
+    tri_eval_file: str | None = None,
+    tri_move_overhead_ms: int | None = None,
     lc0_path: str | None = None,
     lc0_args: list[str] | None = None,
     lc0_weights: str | None = None,
@@ -254,6 +283,20 @@ def make_config(
         txt = set_section_key(txt, "engines.stockfish", "path", json.dumps(sf_path))
     if sf_eval_file is not None:
         txt = set_section_key(txt, "engines.stockfish", "eval_file", json.dumps(sf_eval_file))
+    if tri_enabled is not None:
+        txt = set_section_key(txt, "engines.triumviratus", "enabled", "true" if tri_enabled else "false")
+    if tri_threads is not None:
+        txt = set_section_key(txt, "engines.triumviratus", "threads", str(tri_threads))
+    if tri_hash is not None:
+        txt = set_section_key(txt, "engines.triumviratus", "hash_mb", str(tri_hash))
+    if tri_multipv is not None:
+        txt = set_section_key(txt, "engines.triumviratus", "multipv", str(tri_multipv))
+    if tri_path is not None:
+        txt = set_section_key(txt, "engines.triumviratus", "path", json.dumps(tri_path))
+    if tri_eval_file is not None:
+        txt = set_section_key(txt, "engines.triumviratus", "eval_file", json.dumps(tri_eval_file))
+    if tri_move_overhead_ms is not None:
+        txt = set_section_key(txt, "engines.triumviratus", "move_overhead_ms", str(tri_move_overhead_ms))
     if lc0_path is not None:
         txt = set_section_key(txt, "engines.lc0", "path", json.dumps(lc0_path))
     if lc0_args is not None:
@@ -389,7 +432,7 @@ def main() -> int:
     ap.add_argument("--name", required=True)
     ap.add_argument(
         "--matchup",
-        choices=["maxxen_vs_sf", "maxxen_vs_lc0", "ablation_ranker", "sf_baseline", "sf_vs_lc0"],
+        choices=["maxxen_vs_sf", "maxxen_vs_lc0", "maxxen_vs_tri", "maxxen_vs_opp", "ablation_ranker", "sf_baseline", "sf_vs_lc0"],
         required=True,
     )
     ap.add_argument("--games", type=int, default=20)
@@ -418,6 +461,13 @@ def main() -> int:
     ap.add_argument("--sf-threads", type=int, default=argparse.SUPPRESS)
     ap.add_argument("--sf-hash", type=int, default=argparse.SUPPRESS)
     ap.add_argument("--sf-multipv", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Stockfish MultiPV")
+    ap.add_argument("--tri-enabled", action="store_true", dest="tri_enabled", default=argparse.SUPPRESS, help="Enable internal Maxxen Triumviratus")
+    ap.add_argument("--no-tri-enabled", action="store_false", dest="tri_enabled", default=argparse.SUPPRESS, help="Disable internal Maxxen Triumviratus")
+    ap.add_argument("--tri-threads", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Triumviratus Threads")
+    ap.add_argument("--tri-hash", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Triumviratus Hash MB")
+    ap.add_argument("--tri-multipv", type=int, default=argparse.SUPPRESS, help="Internal Maxxen Triumviratus MultiPV")
+    ap.add_argument("--tri-move-overhead-ms", type=int, default=None, help="Internal Maxxen Triumviratus move_overhead_ms")
+    ap.add_argument("--tri-eval-file", default=None, help="Optional NNUE EvalFile path for internal Maxxen Triumviratus")
     ap.add_argument("--opp-sf-threads", type=int, default=None, help="Opponent Stockfish Threads option (default: same as internal --sf-threads)")
     ap.add_argument("--opp-sf-hash", type=int, default=None, help="Opponent Stockfish Hash option (default: same as internal --sf-hash)")
     ap.add_argument("--opp-sf-option", action="append", default=[], help="Opponent Stockfish UCI option KEY=VALUE (repeatable)")
@@ -442,6 +492,10 @@ def main() -> int:
     ap.add_argument("--sf-exe", default=str(SF_EXE))
     ap.add_argument("--internal-sf-exe", default=None, help="Optional separate Stockfish binary/wrapper for internal Maxxen SF (e.g. SF dev); --sf-exe remains opponent")
     ap.add_argument("--sf-eval-file", default=None, help="Optional NNUE EvalFile path for internal Maxxen Stockfish (e.g. nn-36f9fbc7c134.nnue)")
+    ap.add_argument("--internal-tri-exe", default=None, help="Optional Triumviratus binary for internal Maxxen Triumviratus (e.g. Linux Tri 9.0 variant)")
+    ap.add_argument("--opp-exe", default=None, help="Optional generic opponent executable (overrides default opponent for maxxen_vs_sf/maxxen_vs_tri/maxxen_vs_opp)")
+    ap.add_argument("--opp-name", default=None, help="Optional display name for generic/Triumviratus opponent")
+    ap.add_argument("--opp-file", default=None, help="Optional NNUE EvalFile path for generic/Triumviratus opponent")
     ap.add_argument("--lc0-exe", default=str(LC0_EXE))
     ap.add_argument("--internal-lc0-exe", default=None, help="Optional separate Lc0 binary/wrapper for internal Maxxen Lc0 (e.g. CUDA_VISIBLE_DEVICES=0 wrapper)")
     ap.add_argument("--opp-lc0-exe", default=None, help="Optional separate Lc0 binary/wrapper for opponent Lc0 (e.g. CUDA_VISIBLE_DEVICES=1 wrapper)")
@@ -534,6 +588,14 @@ def main() -> int:
     lc0_cfg_move_overhead_ms = getattr(args, "lc0_cfg_move_overhead_ms", None)
     lc0_syzygy_dir = getattr(args, "lc0_syzygy_dir", None)
     syzygy_dir = pick_arg("syzygy_dir", "fusion", "syzygy_dir", None)
+    tri_enabled = pick_arg("tri_enabled", "engines.triumviratus", "enabled", None)
+    tri_threads = pick_arg("tri_threads", "engines.triumviratus", "threads", None)
+    tri_hash = pick_arg("tri_hash", "engines.triumviratus", "hash_mb", None)
+    tri_multipv = pick_arg("tri_multipv", "engines.triumviratus", "multipv", None)
+    tri_move_overhead_ms = getattr(args, "tri_move_overhead_ms", None)
+    tri_eval_file_effective = (
+        resolve_home_path(str(args.tri_eval_file)) if getattr(args, "tri_eval_file", None) else None
+    )
 
     # Opponent Lc0 settings (historical defaults 2 threads, minibatch 16, MultiPV 1).
     opp_lc0_threads = getattr(args, "lc0_threads", 2)
@@ -695,6 +757,9 @@ def main() -> int:
 
     set_opp_sf_opt("Threads", str(opp_sf_threads))
     set_opp_sf_opt("Hash", str(opp_sf_hash))
+    opp_file_effective = resolve_home_path(str(args.opp_file)) if getattr(args, "opp_file", None) else None
+    if opp_file_effective:
+        set_opp_sf_opt("EvalFile", opp_file_effective)
     if opp_syzygy_dir_effective:
         set_opp_sf_opt("SyzygyPath", opp_syzygy_dir_effective)
     for spec in args.opp_sf_option:
@@ -750,6 +815,64 @@ def main() -> int:
     internal_lc0_exe = Path(args.internal_lc0_exe) if args.internal_lc0_exe else lc0_exe
     opp_lc0_exe = Path(args.opp_lc0_exe) if args.opp_lc0_exe else lc0_exe
 
+    # Internal Triumviratus binary resolution:
+    #  1) --internal-tri-exe CLI flag wins;
+    #  2) otherwise engines.triumviratus.path from merged/base config;
+    #  3) otherwise default TRI_EXE.
+    merge_profile_tri_path: str | None = None
+    for mc in merge_configs:
+        try:
+            mkv = parse_toml_kv(mc.read_text(encoding="utf-8"))
+        except Exception:
+            mkv = {}
+        raw_p = mkv.get(("engines.triumviratus", "path"))
+        if raw_p:
+            raw_p = raw_p.strip()
+            try:
+                merge_profile_tri_path = resolve_home_path(json.loads(raw_p)) if raw_p.startswith('"') else resolve_home_path(raw_p)
+            except Exception:
+                pass
+    raw_base_tri = cfg_val("engines.triumviratus", "path")
+    base_tri_path: str | None = None
+    if raw_base_tri:
+        raw_base_tri = raw_base_tri.strip()
+        try:
+            base_tri_path = resolve_home_path(json.loads(raw_base_tri)) if raw_base_tri.startswith('"') else resolve_home_path(raw_base_tri)
+        except Exception:
+            base_tri_path = None
+    if getattr(args, "internal_tri_exe", None):
+        internal_tri_exe = Path(resolve_home_path(str(args.internal_tri_exe)))
+    elif merge_profile_tri_path:
+        internal_tri_exe = Path(merge_profile_tri_path)
+    elif base_tri_path:
+        internal_tri_exe = Path(base_tri_path)
+    else:
+        internal_tri_exe = TRI_EXE
+
+    # Opponent identity resolution (preserves historical defaults for existing matchups).
+    opp_exe_arg = getattr(args, "opp_exe", None)
+    opp_name_arg = getattr(args, "opp_name", None)
+    if args.matchup == "maxxen_vs_tri":
+        opponent_kind = "triumviratus"
+        opp_exe = Path(resolve_home_path(str(opp_exe_arg))) if opp_exe_arg else TRI_EXE
+        opp_display = opp_name_arg or "Triumviratus9"
+    elif args.matchup == "maxxen_vs_opp":
+        opponent_kind = "generic"
+        opp_exe = Path(resolve_home_path(str(opp_exe_arg))) if opp_exe_arg else sf_exe
+        opp_display = opp_name_arg or opp_exe.stem
+    elif args.matchup in ("maxxen_vs_sf", "sf_baseline"):
+        opponent_kind = "stockfish19"
+        opp_exe = Path(resolve_home_path(str(opp_exe_arg))) if opp_exe_arg else sf_exe
+        opp_display = opp_name_arg or "Stockfish19"
+    elif args.matchup in ("maxxen_vs_lc0", "sf_vs_lc0"):
+        opponent_kind = "lc0"
+        opp_exe = opp_lc0_exe
+        opp_display = opp_name_arg or "Lc0CUDA"
+    else:
+        opponent_kind = "stockfish19"
+        opp_exe = sf_exe
+        opp_display = opp_name_arg or "Stockfish19"
+
     # Build shared kwargs for make_config.
     def mk_kwargs(stage_rel: str, **extra) -> dict:
         kw = dict(
@@ -766,6 +889,13 @@ def main() -> int:
             sf_multipv=sf_multipv,
             sf_path=str(internal_sf_exe),
             sf_eval_file=sf_eval_file_effective,
+            tri_enabled=tri_enabled,
+            tri_threads=tri_threads,
+            tri_hash=tri_hash,
+            tri_multipv=tri_multipv,
+            tri_path=str(internal_tri_exe) if getattr(args, "internal_tri_exe", None) else None,
+            tri_eval_file=tri_eval_file_effective,
+            tri_move_overhead_ms=tri_move_overhead_ms,
             lc0_path=str(internal_lc0_exe),
             lc0_args=cfg_lc0_args,
             lc0_weights=effective_lc0_weights,
@@ -790,8 +920,21 @@ def main() -> int:
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
             f"stderr={out_dir / 'maxxen_stderr.log'}",
             "arg=--config", f"arg={cfg_a}",
-            "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
+            "-engine", f"cmd={opp_exe}", f"dir={opp_exe.parent}", f"name={opp_display}",
             f"stderr={out_dir / 'sf_stderr.log'}",
+            *opp_sf_option_args(),
+        ]
+    elif args.matchup in ("maxxen_vs_tri", "maxxen_vs_opp"):
+        cfg_a = out_dir / "maxxen_a.toml"
+        make_config(cfg_a, f"bench/results/{args.name}/stage_a", **mk_kwargs(f"bench/results/{args.name}/stage_a"))
+        tmp_cfgs.append(cfg_a)
+        opp_stderr_name = "tri_stderr.log" if args.matchup == "maxxen_vs_tri" else "opp_stderr.log"
+        cmd += [
+            "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
+            f"stderr={out_dir / 'maxxen_stderr.log'}",
+            "arg=--config", f"arg={cfg_a}",
+            "-engine", f"cmd={opp_exe}", f"dir={opp_exe.parent}", f"name={opp_display}",
+            f"stderr={out_dir / opp_stderr_name}",
             *opp_sf_option_args(),
         ]
     elif args.matchup == "maxxen_vs_lc0":
@@ -937,7 +1080,14 @@ def main() -> int:
             "configs": [str(c) for c in tmp_cfgs],
             "internal_sf_exe": str(internal_sf_exe),
             "internal_sf_eval_file": dry_sf_eval,
-            "opponent_sf_exe": str(sf_exe),
+            "internal_tri_exe": str(internal_tri_exe),
+            "internal_tri_eval_file": tri_eval_file_effective,
+            "opponent_kind": opponent_kind,
+            "opponent_sf_exe": str(opp_exe) if opponent_kind == "stockfish19" else "",
+            "opponent_exe": str(opp_exe),
+            "opponent_name": opp_display,
+            "opponent_file": opp_file_effective,
+            "opp_sf_options": opp_sf_opts,
             "internal_lc0_backend": effective_lc0_backend if not args.lc0_args_csv else next((a.split("=", 1)[1] for a in lc0_args if a.startswith("--backend=")), None),
             "internal_lc0_backend_opts": effective_lc0_backend_opts,
             "internal_lc0_weights": effective_lc0_weights,
@@ -990,21 +1140,28 @@ def main() -> int:
     stats = compute_elo_and_llr(eng_a_w, draws, eng_b_w, args.elo0, args.elo1, args.alpha, args.beta)
     sprt_lines = [ln for ln in out.splitlines() if "SPRT" in ln or "LLR" in ln or "Finished match" in ln]
     eng_a_label = (
-        "Maxxen" if args.matchup in ("maxxen_vs_sf", "maxxen_vs_lc0")
+        "Maxxen" if args.matchup in ("maxxen_vs_sf", "maxxen_vs_lc0", "maxxen_vs_tri", "maxxen_vs_opp")
         else ("MaxxenRanker" if args.matchup == "ablation_ranker"
               else ("MaxxenSF" if args.matchup == "sf_baseline" else "Stockfish19"))
     )
     eff_cfg_summaries = {c.name: effective_config_summary(c) for c in tmp_cfgs}
-    internal_sf_sha: str | None = None
-    try:
-        if Path(internal_sf_exe).is_file():
+
+    def sha256_file_hex(p) -> str | None:
+        try:
+            pp = Path(p)
+            if not pp.is_file():
+                return None
             h = hashlib.sha256()
-            with Path(internal_sf_exe).open("rb") as fh:
+            with pp.open("rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
-            internal_sf_sha = h.hexdigest()
-    except Exception:
-        internal_sf_sha = None
+            return h.hexdigest()
+        except Exception:
+            return None
+
+    internal_sf_sha = sha256_file_hex(internal_sf_exe)
+    internal_tri_sha = sha256_file_hex(internal_tri_exe)
+    opp_exe_sha = sha256_file_hex(opp_exe)
     eff_sf_eval = sf_eval_file_effective
     if eff_sf_eval is None and eff_cfg_summaries:
         raw_ev = next(iter(eff_cfg_summaries.values())).get("engines.stockfish", {}).get("eval_file")
@@ -1018,6 +1175,16 @@ def main() -> int:
         eff_sf_thr = _as_int(primary_sum.get("engines.stockfish", {}).get("threads") or str(sf_threads), sf_threads)
         eff_sf_hash = _as_int(primary_sum.get("engines.stockfish", {}).get("hash_mb") or str(sf_hash), sf_hash)
         eff_sf_mpv = _as_int(primary_sum.get("engines.stockfish", {}).get("multipv"), 0) or sf_multipv
+        eff_tri_thr = _as_int(primary_sum.get("engines.triumviratus", {}).get("threads") or (str(tri_threads) if tri_threads is not None else ""), 0) or tri_threads
+        eff_tri_hash = _as_int(primary_sum.get("engines.triumviratus", {}).get("hash_mb") or (str(tri_hash) if tri_hash is not None else ""), 0) or tri_hash
+        eff_tri_mpv = _as_int(primary_sum.get("engines.triumviratus", {}).get("multipv") or (str(tri_multipv) if tri_multipv is not None else ""), 0) or tri_multipv
+        eff_tri_eval = tri_eval_file_effective
+        raw_tri_ev = primary_sum.get("engines.triumviratus", {}).get("eval_file")
+        if eff_tri_eval is None and raw_tri_ev and raw_tri_ev != '""':
+            try:
+                eff_tri_eval = json.loads(raw_tri_ev) if raw_tri_ev.startswith('"') else raw_tri_ev
+            except Exception:
+                eff_tri_eval = raw_tri_ev
         eff_lc0_thr = _as_int(primary_sum.get("engines.lc0", {}).get("threads"), 0) or lc0_cfg_threads
         eff_lc0_mpv = _as_int(primary_sum.get("engines.lc0", {}).get("multipv"), 0) or lc0_multipv
         eff_lc0_mb = _as_int(primary_sum.get("engines.lc0", {}).get("minibatch_size"), 0) or lc0_cfg_minibatch
@@ -1031,6 +1198,8 @@ def main() -> int:
                 pass
     else:
         eff_sf_thr = eff_sf_hash = eff_sf_mpv = None
+        eff_tri_thr = eff_tri_hash = eff_tri_mpv = None
+        eff_tri_eval = tri_eval_file_effective
         eff_lc0_thr = eff_lc0_mpv = eff_lc0_mb = None
         eff_lc0_move_overhead = None
         eff_lc0_syz = None
@@ -1062,7 +1231,18 @@ def main() -> int:
             "internal_sf_exe": str(internal_sf_exe),
             "internal_sf_exe_sha256": internal_sf_sha,
             "internal_sf_eval_file": eff_sf_eval,
-            "opponent_sf_exe": str(sf_exe),
+            "internal_tri_exe": str(internal_tri_exe),
+            "internal_tri_exe_sha256": internal_tri_sha,
+            "internal_tri_threads": eff_tri_thr,
+            "internal_tri_hash_mb": eff_tri_hash,
+            "internal_tri_multipv": eff_tri_mpv,
+            "internal_tri_eval_file": eff_tri_eval,
+            "opponent_kind": opponent_kind,
+            "opponent_sf_exe": str(opp_exe) if opponent_kind == "stockfish19" else "",
+            "opponent_exe": str(opp_exe),
+            "opponent_exe_sha256": opp_exe_sha,
+            "opponent_name": opp_display,
+            "opponent_file": opp_file_effective,
             "internal_lc0_threads": eff_lc0_thr,
             "internal_lc0_multipv": eff_lc0_mpv,
             "internal_lc0_minibatch": eff_lc0_mb,

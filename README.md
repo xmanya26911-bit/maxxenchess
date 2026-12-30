@@ -51,6 +51,25 @@ cmake --build D:\MAXXENCHESS\build
 - Linux: `python3 scripts/fetch_stockfish_dev.py` installs `engines/stockfish-dev/stockfish` (chmod +x) after verifying the official `stockfish-linux-x86-64-universal.tar.gz` (SHA `0b2b3c7b...`); set `engines.stockfish.path = "engines/stockfish-dev/stockfish"` in `config/maxxen_sf_dev.toml` (or pass a host-edited copy).
 - The fetch script only writes under `engines/stockfish-dev/` and never modifies the pinned `engines/stockfish-19/` binary. `config/maxxen.toml` and `config/maxxen_gpu.toml` remain the protected M4/M6 hybrid profiles.
 
+## Triumvirate Quick Start (M8)
+
+The M8 Triumvirate profile combines official Stockfish `dev-20261229-8af363cd` (2T/512 MB) and official **Triumviratus 9.0** (2T/512 MB) on 4 CPU threads total, with 5-piece Syzygy root fusion, Lc0 disabled and the old Lc0-trained ranker disabled (`fusion.mode = "triumvirate"`).
+
+```powershell
+# 1) Fetch pinned Stockfish dev + Triumviratus 9.0 (SHA-256 + UCI verified; Linux variants auto-selected by CPU flags)
+python D:\MAXXENCHESS\scripts\fetch_stockfish_dev.py
+python D:\MAXXENCHESS\scripts\fetch_triumviratus.py
+
+# 2) Build and run MAXXEN-Triumvirate:
+#    build\maxxen-1.0.0.exe --config config\maxxen_triumvirate.toml
+#    (Linux: point engines.stockfish.path / engines.triumviratus.path at the Linux binaries or use
+#     scripts/run_sprt.py --internal-sf-exe ... --internal-tri-exe ...)
+```
+
+- `scripts/fetch_triumviratus.py` verifies the official Tors3/Triumviratus v9.0 assets (`Triumviratus_9.0_windows_universal.exe` SHA `00c46e5d...`; Linux `avx512` `a0266b06...`, `avx2` `5eabe7a5...`, `avx2-nopext` `8619b163...`, `sse41` `f0d12714...`) and refuses to touch Stockfish directories. Triumviratus binaries embed the `nn-lex-hortensia.nnue` network.
+- `scripts/run_sprt.py` adds `--matchup maxxen_vs_tri` / `maxxen_vs_opp`, `--opp-exe`, `--opp-name`, `--opp-file`, `--internal-tri-exe`, `--tri-threads`, `--tri-hash`, `--tri-multipv`, `--tri-move-overhead-ms`, `--tri-eval-file` for fair MAXXEN-Triumvirate vs Stockfish dev / Triumviratus SPRT matches.
+- **Honest status:** M8 integration, unit tests, fetch tooling and local smoke are complete; no M8 strength claim is made until fair Kaggle CPU SPRT reaches its pre-registered bounds (±2.944). See [M8 Report](docs/M8_REPORT.md).
+
 ## Documentation
 
 - [MAXXEN 1.0.0 Master Engineering Plan](docs/MAXXEN_1.0.0_PLAN.md)
@@ -62,6 +81,7 @@ cmake --build D:\MAXXENCHESS\build
 - [M5 Flywheel, Tuning, BT4 CUDA & SPRT Report](docs/M5_REPORT.md)
 - [M6 Deep BT4 CUDA Labeling, Deep-Ranker, GPU SPRT v4 & Profile B Release Report](docs/M6_REPORT.md)
 - [M7 SF-Only Pivot, SF dev-20261229 CPU SPRT & Final SF-Only Profile Report](docs/M7_REPORT.md)
+- [M8 Triumviratus 9.0 Integration, `triumvirate` Fusion Mode & Local Verification Report](docs/M8_REPORT.md)
 - [Baseline Lockfile](config/baselines.lock)
 - [GitHub Repository](https://github.com/xmanya26911-bit/maxxenchess)
 
@@ -86,8 +106,14 @@ cmake --build D:\MAXXENCHESS\build
 
 - **SF-only pivot:** MAXXEN core now supports removing Leela/Lc0 from active play (`engines.lc0.enabled = false`, `fusion.mode = "hybrid"` so fusion telemetry/ranker/Syzygy stay active with `w_sf=1.00, w_lc0=0.00` and no Lc0 process/GPU). Added `config/maxxen_sf.toml` (SF19-only baseline), `config/maxxen_sf_dev.toml` (final SF-only release profile: internal official Stockfish `dev-20261229-8af363cd` 4T/512 MB MPV1 MO30, 5-piece Syzygy, ranker off), `scripts/fetch_stockfish_dev.py` (pinned asset download + SHA-256 + UCI check), and `scripts/run_sprt.py` options `--internal-sf-exe`, `--sf-eval-file`, `--sf-only`/`--no-lc0-enabled`, `--opp-syzygy-dir`.
 - **Chosen SF-only profile:** internal official `Stockfish dev-20261229-8af363cd` 4T/512 MB MPV1 + 5-piece Syzygy (Maxxen root fusion), ranker OFF, Lc0 OFF. Local paired 40g comparison (same slices s0..s16) favored MPV1+Syzygy (14W/21D/5L, +79.53 Elo, LLR +0.544) over MPV3+mp1raw+Syzygy (14W/14D/12L, +17.39, LLR +0.062); dedicated SF-only ranker evaluation showed no meaningful uplift over SF top-1+Syzygy and was not promoted.
-- **CPU-only SF-dev vs SF19 SPRT (disclosure: internal official Stockfish dev-20261229-8af363cd vs opponent Stockfish 19; equal 4T/512 MB MPV1, ranker/Syzygy off in Kaggle kernels):** v13 64 g main arm 21W/36D/7L (60.94%, +77.25 Elo, LLR +0.937); v14 96 g main arm 37W/37D/22L (57.81%, +54.74 Elo, LLR +0.648); v15 96 g main arm 35W/41D/20L (57.81%, +54.74 Elo, LLR +0.697); **pooled v13..v16 main dev-eq 328 g crossed the +2.944 SPRT upper bound: 119W/150D/59L (59.15%, +64.28 Elo CI95 [+36.82,+92.56], CuteChess BayesElo LLR +3.044)**; v16 k1 (s140/s144/s148) was already running and completes the 360 g pool. Wrapper control SF19-vs-SF19 112 g (v12..v16) = 28W/57D/27L (50.45%, LLR -0.037). **Scope:** the +2.944 crossing applies only to this documented equal-resource 1 s/move UHO-200 profile comparing internal official SF dev-20261229-8af363cd vs opponent SF19 (different versions; no Syzygy on either side; not full LTC, not vs full-strength Leela). Full tables, slice coverage, local 5-piece Syzygy arm (160 g: 50W/77D/33L, +37.05 Elo CI95 [-1.56,+76.60], LLR +0.824, CI includes 0 → directional only), negative SF-only ranker result and caveats are in [M7 Report](docs/M7_REPORT.md).
+- **CPU-only SF-dev vs SF19 SPRT (disclosure: internal official Stockfish dev-20261229-8af363cd vs opponent Stockfish 19; equal 4T/512 MB MPV1, ranker/Syzygy off in Kaggle kernels):** v13 64 g main arm 21W/36D/7L (60.94%, +77.25 Elo, LLR +0.937); v14 96 g main arm 37W/37D/22L (57.81%, +54.74 Elo, LLR +0.648); v15 96 g main arm 35W/41D/20L (57.81%, +54.74 Elo, LLR +0.697); v16 96 g main arm 32W/52D/12L (60.42%, +73.46 Elo, LLR +1.256); **final pooled v13..v16 main dev-eq 352 g crossed the +2.944 SPRT upper bound: 125W/166D/61L (59.09%, +63.88 Elo CI95 [+37.74,+90.76], CuteChess BayesElo LLR +3.3415)**; v12 pure + v13..v16 main 360 g 127W/170D/63L LLR +3.3330. Wrapper control SF19-vs-SF19 112 g (v13..v16) = 30W/57D/25L (52.23%, LLR +0.197); v12..v16 120 g = 31W/60D/29L (50.83%, LLR +0.014). **Scope:** the +2.944 crossing applies only to this documented equal-resource 1 s/move UHO-200 profile comparing internal official SF dev-20261229-8af363cd vs opponent SF19 (different versions; no Syzygy on either side; not full LTC, not vs full-strength Leela). Full tables, slice coverage, local 5-piece Syzygy arm (160 g: 50W/77D/33L, +37.05 Elo CI95 [-1.56,+76.60], LLR +0.824, CI includes 0 → directional only), negative SF-only ranker result and caveats are in [M7 Report](docs/M7_REPORT.md).
 - **Protected profiles unchanged:** `config/maxxen.toml`, `config/maxxen_gpu.toml`, `config/baselines.lock`, `models/maxxen1.0.0.ranker`, and `models/maxxen1.0.0.deep_bt4.ranker` are untouched.
+
+## M8 Status & Artifacts
+
+- **Triumviratus 9.0 integration:** MAXXEN 1.0.0 now supports a third UCI engine (`[engines.triumviratus]`, disabled by default for backwards compatibility) and a new `fusion.mode = "triumvirate"` (SF + Triumviratus + optional Lc0, weighted expected-score fusion with phase weights, missing penalty, agreement bonus, mate/floor gates, Syzygy override, optional `use_tri_wdl`, and old Lc0-trained ranker gated off unless `tri_ranker_compat=true`). Telemetry and CandidateRecord v1 JSONL gain additive `w_tri`/`tri`/`tri_*`/`in_tri` fields while existing hybrid/single outputs stay unchanged.
+- **Profiles & tooling:** `config/maxxen_triumvirate.toml` (SF dev 2T/512 MPV2 + Triumviratus 9.0 2T/512 MPV2, Lc0/ranker off, 5-piece Syzygy, mode `triumvirate`); `scripts/fetch_triumviratus.py` (pinned v9.0 SHA-256 + UCI check for Windows/Linux variants); `scripts/run_sprt.py` generic opponent flags (`--matchup maxxen_vs_tri`/`maxxen_vs_opp`, `--opp-exe`, `--opp-name`, `--opp-file`, `--internal-tri-exe`, `--tri-*`).
+- **Verification:** `maxxen_config_uci_tests.exe` 144 checks PASS; `maxxen_fusion_tests.exe` + `maxxen_supervisor_tests.exe` PASS (mock SF+Tri parallel search, handshake tolerance for Tri `info string` lines, Tri crash fallback, additive JSONL); `test_run_sprt_config.py` / `test_run_sprt_llr.py` PASS; M1 7/7, M2 4/4, M4 `--skip-match` PASS; live smoke `M8_TRIUMVIRATE_LOCAL_SMOKE_PASS` (startpos + endgame Syzygy + 2-game CuteChess `maxxen_vs_tri`, 0 schema errors). **No M8 strength claim yet** — fair Kaggle CPU SPRT vs Stockfish dev and Triumviratus 9.0 is planned/underway; see [M8 Report](docs/M8_REPORT.md).
 
 ## Verification
 

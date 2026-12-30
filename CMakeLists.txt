@@ -59,16 +59,33 @@ add_executable(maxxen_config_uci_tests
 target_include_directories(maxxen_config_uci_tests PRIVATE include third_party/chess third_party/fathom/src)
 target_link_libraries(maxxen_config_uci_tests PRIVATE Threads::Threads)
 
+add_executable(maxxen_supervisor_tests
+    tests/test_supervisor_tri.cpp
+    src/config.cpp
+    src/uci_engine.cpp
+    src/process.cpp
+    src/engine_supervisor.cpp
+    src/fusion.cpp
+    src/logger.cpp
+    src/ranker.cpp
+    src/syzygy.cpp
+    src/time_manager.cpp
+)
+target_include_directories(maxxen_supervisor_tests PRIVATE include third_party/chess third_party/fathom/src)
+target_link_libraries(maxxen_supervisor_tests PRIVATE Threads::Threads fathom)
+
 if(MSVC)
     target_compile_options(maxxen-1.0.0 PRIVATE /W4 /permissive-)
     target_compile_options(maxxen_fusion_tests PRIVATE /W4 /permissive-)
     target_compile_options(maxxen_ranker_cli PRIVATE /W4 /permissive-)
     target_compile_options(maxxen_config_uci_tests PRIVATE /W4 /permissive-)
+    target_compile_options(maxxen_supervisor_tests PRIVATE /W4 /permissive-)
 else()
     target_compile_options(maxxen-1.0.0 PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(maxxen_fusion_tests PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(maxxen_ranker_cli PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(maxxen_config_uci_tests PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(maxxen_supervisor_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 # Static-link runtime libraries with MinGW-w64 so binaries stay portable.
@@ -77,4 +94,5 @@ if(MINGW)
     target_link_options(maxxen_fusion_tests PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(maxxen_ranker_cli PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(maxxen_config_uci_tests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(maxxen_supervisor_tests PRIVATE -static -static-libgcc -static-libstdc++)
 endif()

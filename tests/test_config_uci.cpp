@@ -69,6 +69,10 @@ int runMockUci(int argc, char** argv) {
     while (std::getline(std::cin, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line == "uci") {
+            if (engine == "tri") {
+                std::cout << "info string Hash: 512 MB\n";
+                std::cout << "info string NNUE weights: embedded mock\n";
+            }
             std::cout << "id name MockUci\n";
             std::cout << "id author Test\n";
             std::cout << "option name Threads type spin default 1 min 1 max 128\n";
@@ -81,11 +85,17 @@ int runMockUci(int argc, char** argv) {
                 std::cout << "option name UCI_ShowWDL type check default false\n";
                 std::cout << "option name EvalFile type string default \n";
                 std::cout << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n";
+            } else if (engine == "tri") {
+                std::cout << "option name Hash type spin default 64 min 64 max 65536\n";
+                std::cout << "option name Move Overhead type spin default 10 min 0 max 5000\n";
+                std::cout << "option name UCI_ShowWDL type check default false\n";
+                std::cout << "option name EvalFile type string default nn-lex-hortensia.nnue\n";
+                std::cout << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n";
             } else {
                 std::cout << "option name MoveOverheadMs type spin default 200 min 0 max 100000000\n";
                 std::cout << "option name ScoreType type combo default centipawn var centipawn var Q\n";
             }
-            if (syzygyExtras) {
+            if (syzygyExtras || engine == "tri") {
                 std::cout << "option name SyzygyProbeDepth type spin default 1 min 0 max 100\n";
                 std::cout << "option name Syzygy50MoveRule type check default true\n";
             }
@@ -96,6 +106,9 @@ int runMockUci(int argc, char** argv) {
                 log.flush();
             }
         } else if (line == "isready") {
+            if (engine == "tri") {
+                std::cout << "info string NNUE weights: shared (mock)\n";
+            }
             std::cout << "readyok\n" << std::flush;
         } else if (line == "quit") {
             break;
@@ -204,6 +217,13 @@ int main(int argc, char** argv) {
               "maxxen.toml ranker model/weight unchanged");
         check(!cfg.fusion.sfMpv1Compat && cfg.fusion.sfMpv1TrustPenalty == 0.0 && cfg.fusion.sfMpv1TrustCp == 100,
               "maxxen.toml MPV1 compat defaults unchanged");
+        check(!cfg.triumviratus.enabled, "maxxen.toml triumviratus disabled by default");
+        check(cfg.fusion.wTriOpening == 0.50 && cfg.fusion.wTriMiddlegame == 0.50 &&
+                  cfg.fusion.wTriTactical == 0.35 && cfg.fusion.wTriEndgame == 0.45,
+              "maxxen.toml triumvirate weight defaults");
+        check(cfg.fusion.triMissingPenalty == -1.0 && cfg.fusion.triAgreementBonus == 0.01 &&
+                  !cfg.fusion.triRankerCompat && !cfg.fusion.useTriWdl,
+              "maxxen.toml triumvirate option defaults");
     }
 
     // 2) GPU M6 profile also keeps Lc0 MoveOverheadMs/SyzygyPath unset unless opted in.
@@ -222,6 +242,7 @@ int main(int argc, char** argv) {
               "maxxen_gpu.toml fusion weights unchanged");
         check(endsWith(genericPath(cfg.fusion.rankerModelPath), "models/maxxen1.0.0.deep_bt4.ranker"),
               "maxxen_gpu.toml deep ranker unchanged");
+        check(!cfg.triumviratus.enabled, "maxxen_gpu.toml triumviratus disabled by default");
     }
 
     // 2b) SF-only config/maxxen_sf.toml: Lc0 disabled, hybrid fusion kept,
@@ -273,6 +294,55 @@ int main(int argc, char** argv) {
               "maxxen_sf_dev.toml ranker disabled weight 0");
         check(!cfg.fusion.logAll && cfg.fusion.logDisagreements,
               "maxxen_sf_dev.toml data logging flags");
+        check(!cfg.triumviratus.enabled, "maxxen_sf_dev.toml triumviratus disabled by default");
+    }
+
+    // 2d) M8 Triumvirate CPU profile config/maxxen_triumvirate.toml:
+    //     SF dev 2T/512 + Triumviratus 9.0 2T/512, lc0 off, ranker off,
+    //     Syzygy 5-piece, fusion.mode="triumvirate".
+    {
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig((root / "config" / "maxxen_triumvirate.toml").string(), home, found, err);
+        check(found && err.empty(), "load config/maxxen_triumvirate.toml");
+        check(cfg.fusion.mode == "triumvirate", "maxxen_triumvirate.toml fusion.mode");
+        check(cfg.stockfish.enabled && cfg.triumviratus.enabled && !cfg.lc0.enabled,
+              "maxxen_triumvirate.toml engine enables");
+        check(endsWith(genericPath(cfg.stockfish.path), "engines/stockfish-dev/stockfish.exe"),
+              "maxxen_triumvirate.toml stockfish-dev path");
+        check(cfg.stockfish.threads == 2 && cfg.stockfish.hash_mb == 512 && cfg.stockfish.multipv == 2 &&
+                  cfg.stockfish.move_overhead_ms == 30,
+              "maxxen_triumvirate.toml stockfish 2T/512 MPV2 MO30");
+        check(endsWith(genericPath(cfg.triumviratus.path), "engines/triumviratus/Triumviratus_9.0_windows_universal.exe"),
+              "maxxen_triumvirate.toml triumviratus path");
+        check(cfg.triumviratus.threads == 2 && cfg.triumviratus.hash_mb == 512 && cfg.triumviratus.multipv == 2 &&
+                  cfg.triumviratus.move_overhead_ms == 30,
+              "maxxen_triumvirate.toml triumviratus 2T/512 MPV2 MO30");
+        check(cfg.triumviratus.ready_timeout_ms == 60000 && cfg.triumviratus.search_grace_ms == 2000,
+              "maxxen_triumvirate.toml triumviratus timeouts");
+        check(endsWith(genericPath(cfg.triumviratus.syzygy_dir), "bench/syzygy") &&
+                  cfg.triumviratus.syzygy_pieces == 5 &&
+                  cfg.triumviratus.syzygy_probe_depth == 1 && cfg.triumviratus.syzygy_50move_rule == 1,
+              "maxxen_triumvirate.toml triumviratus syzygy");
+        check(endsWith(genericPath(cfg.stockfish.syzygy_dir), "bench/syzygy") &&
+                  cfg.stockfish.syzygy_pieces == 5 &&
+                  cfg.stockfish.syzygy_probe_depth == 1 && cfg.stockfish.syzygy_50move_rule == 1,
+              "maxxen_triumvirate.toml stockfish syzygy");
+        check(endsWith(genericPath(cfg.syzygy_dir), "bench/syzygy") && cfg.syzygy_pieces == 5,
+              "maxxen_triumvirate.toml fusion syzygy 5-piece");
+        check(cfg.fusion.wSfOpening == 0.50 && cfg.fusion.wTriOpening == 0.50 &&
+                  cfg.fusion.wSfMiddlegame == 0.55 && cfg.fusion.wTriMiddlegame == 0.45 &&
+                  cfg.fusion.wSfTactical == 0.70 && cfg.fusion.wTriTactical == 0.30 &&
+                  cfg.fusion.wSfEndgame == 0.60 && cfg.fusion.wTriEndgame == 0.40,
+              "maxxen_triumvirate.toml phase weights");
+        check(cfg.fusion.missingPenalty == 0.08 && cfg.fusion.triMissingPenalty == -1.0 &&
+                  cfg.fusion.triAgreementBonus == 0.01 && !cfg.fusion.triRankerCompat &&
+                  !cfg.fusion.useTriWdl,
+              "maxxen_triumvirate.toml triumvirate fusion options");
+        check(!cfg.fusion.rankerEnabled && cfg.fusion.rankerWeight == 0.0,
+              "maxxen_triumvirate.toml ranker off");
+        check(!cfg.fusion.logAll && cfg.fusion.logDisagreements,
+              "maxxen_triumvirate.toml data logging flags");
     }
 
     const std::filesystem::path tmpDir =
@@ -491,6 +561,67 @@ int main(int argc, char** argv) {
              "setoption name Syzygy50MoveRule value false"},
             {},
             {});
+    }
+
+    // 10) Mock UCI: Triumviratus engine config (Threads/Hash/MultiPV/Move
+    //     Overhead/UCI_ShowWDL/EvalFile/Syzygy options) and handshake
+    //     tolerance for Triumviratus `info string ...` lines emitted before
+    //     uciok/readyok.
+    {
+        auto logPath = tmpDir / "mock_tri.log";
+        EngineConfig cfg = makeMockCfg(exe, "tri", logPath, /*syzygyExtras=*/true);
+        cfg.threads = 2;
+        cfg.hash_mb = 512;
+        cfg.multipv = 2;
+        cfg.move_overhead_ms = 30;
+        cfg.eval_file = "nn-lex-hortensia.nnue";
+        cfg.syzygy_dir = dummySyzygy;
+        cfg.syzygy_pieces = 5;
+        cfg.syzygy_probe_depth = 1;
+        cfg.syzygy_50move_rule = 1;
+        runStartAndCheck(
+            cfg, logPath, "triumviratus", home,
+            {"setoption name Threads value 2",
+             "setoption name Hash value 512",
+             "setoption name MultiPV value 2",
+             "setoption name Move Overhead value 30",
+             "setoption name UCI_ShowWDL value true",
+             "setoption name EvalFile value nn-lex-hortensia.nnue",
+             "setoption name SyzygyPath value " + dummySyzygy,
+             "setoption name SyzygyProbeLimit value 5",
+             "setoption name SyzygyProbeDepth value 1",
+             "setoption name Syzygy50MoveRule value true"},
+            {"setoption name MoveOverheadMs value 30",
+             "setoption name ScoreType value centipawn"},
+            {});
+    }
+
+    // 11) Explicit [engines.triumviratus] Syzygy overrides parse independently
+    //     from [fusion] while Stockfish still falls back to [fusion].
+    {
+        const std::filesystem::path cfgPath = tmpDir / "tri_syzygy_override.toml";
+        {
+            std::ofstream out(cfgPath);
+            out << "[engines.triumviratus]\nenabled = true\npath = \"tri\"\nargs = []\n"
+                   "threads = 2\nhash_mb = 512\nmultipv = 2\nmove_overhead_ms = 30\n"
+                   "syzygy_dir = \"" << dummySyzygyToml << "\"\n"
+                   "syzygy_pieces = 4\nsyzygy_probe_depth = 2\nsyzygy_50move_rule = 0\n\n";
+            out << "[fusion]\nmode = \"triumvirate\"\nsyzygy_dir = \"bench/syzygy\"\nsyzygy_pieces = 5\n";
+        }
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig(cfgPath.string(), home, found, err);
+        check(found && err.empty(), "load tri syzygy override config");
+        check(cfg.syzygy_pieces == 5 && endsWith(genericPath(cfg.syzygy_dir), "bench/syzygy"),
+              "fusion syzygy remains bench/syzygy 5");
+        check(cfg.stockfish.syzygy_pieces == 5 && endsWith(genericPath(cfg.stockfish.syzygy_dir), "bench/syzygy"),
+              "stockfish syzygy falls back to fusion");
+        check(cfg.triumviratus.syzygy_pieces == 4 &&
+                  cfg.triumviratus.syzygy_probe_depth == 2 && cfg.triumviratus.syzygy_50move_rule == 0,
+              "triumviratus syzygy_pieces/probe_depth/50move overrides");
+        check(std::filesystem::path(cfg.triumviratus.syzygy_dir).lexically_normal() ==
+                  std::filesystem::path(dummySyzygy).lexically_normal(),
+              "triumviratus syzygy_dir override resolved");
     }
 
     std::filesystem::remove_all(tmpDir, ec);

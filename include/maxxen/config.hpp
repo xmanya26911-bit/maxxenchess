@@ -36,6 +36,7 @@ struct Config {
     std::string log_level = "error";
     EngineConfig stockfish;
     EngineConfig lc0;
+    EngineConfig triumviratus;
     FusionConfig fusion;
     std::string syzygy_dir;
     int syzygy_pieces = 5;

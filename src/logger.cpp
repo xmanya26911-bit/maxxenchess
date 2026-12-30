@@ -237,6 +237,33 @@ bool DisagreementLogger::logDecision(const FusionDecision& dec,
         }
         oss << ",\"lc0_visits\":";
         writeNullableInt(oss, c.inLc0, c.lc0Visits);
+        oss << ",\"tri_rank\":";
+        writeNullableInt(oss, c.inTri, c.triRank);
+        oss << ",\"tri_cp\":";
+        writeNullableInt(oss, c.inTri && c.triHasCp, c.triCp);
+        oss << ",\"tri_mate\":";
+        writeNullableInt(oss, c.inTri && c.triHasMate, c.triMate);
+        oss << ",\"tri_depth\":";
+        writeNullableInt(oss, c.inTri, c.triDepth);
+        oss << ",\"tri_nodes\":";
+        writeNullableInt(oss, c.inTri, c.triNodes);
+        oss << ",\"tri_wdl\":";
+        if (c.inTri && c.triHasWdl) {
+            oss.setf(std::ios::fixed);
+            oss.precision(6);
+            oss << '[' << c.triWdl[0] << ',' << c.triWdl[1] << ',' << c.triWdl[2] << ']';
+            oss.unsetf(std::ios::fixed);
+        } else {
+            oss << "null";
+        }
+        oss << ",\"tri_pv\":";
+        if (c.inTri && !c.triPv.empty()) writeStringArray(oss, c.triPv);
+        else oss << "null";
+        oss.setf(std::ios::fixed);
+        oss.precision(6);
+        oss << ",\"tri_score\":" << c.triScore;
+        oss.unsetf(std::ios::fixed);
+        oss << ",\"in_tri\":" << (c.inTri ? "true" : "false");
         oss << ",\"syzygy_wdl\":";
         writeNullableInt(oss, c.syzHas, c.syzWdl);
         oss << ",\"syzygy_dtz\":";
@@ -257,6 +284,8 @@ bool DisagreementLogger::logDecision(const FusionDecision& dec,
     oss << "],\"fusion\":{\"engine_source\":\"" << jsonEscape(dec.engineSource) << "\""
         << ",\"chosen_move\":\"" << jsonEscape(dec.bestmove) << "\""
         << ",\"weight_sf\":" << dec.weightSf
+        << ",\"weight_tri\":" << dec.weightTri
+        << ",\"tri_available\":" << (dec.triAvailable ? "true" : "false")
         << ",\"weight_lc0\":" << dec.weightLc0
         << ",\"ranker_weight\":" << dec.rankerWeight
         << ",\"ranker_used\":" << (dec.rankerUsed ? "true" : "false")

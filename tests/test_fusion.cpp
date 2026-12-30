@@ -333,6 +333,143 @@ int main() {
     require(dTrustHigh.bestmove == "h1h2",
             "expected no trust penalty when sfAdvCp < threshold, got " + dTrustHigh.bestmove);
 
+    // 4h. Triumvirate (SF + Triumviratus + optional Lc0) fusion overload.
+    {
+        FusionConfig tcfg;
+        tcfg.mode = "triumvirate";
+        tcfg.wSfOpening = 0.50;
+        tcfg.wTriOpening = 0.50;
+        tcfg.wSfMiddlegame = 0.55;
+        tcfg.wTriMiddlegame = 0.45;
+        tcfg.wSfTactical = 0.70;
+        tcfg.wTriTactical = 0.30;
+        tcfg.wSfEndgame = 0.60;
+        tcfg.wTriEndgame = 0.40;
+
+        SearchResult sfT;
+        sfT.ok = true;
+        sfT.bestmove = "e2e4";
+        sfT.candidates = {mkCand("e2e4", 1, true, 30), mkCand("d2d4", 2, true, 20)};
+        SearchResult triT;
+        triT.ok = true;
+        triT.bestmove = "d2d4";
+        triT.candidates = {mkCand("d2d4", 1, true, 40), mkCand("g1f3", 2, true, 10)};
+        SearchResult lcOff;
+        lcOff.ok = false;
+
+        FusionDecision dt = fuseCandidates(startPos, sfT, lcOff, triT, tcfg);
+        require(dt.ok && dt.triumvirateMode && dt.triAvailable, "triumvirate fusion failed");
+        require(std::abs(dt.weightSf - 0.50) < 1e-9 && std::abs(dt.weightTri - 0.50) < 1e-9 && dt.weightLc0 == 0.0,
+                "triumvirate opening weights wrong");
+        // e2e4 (SF cp30=0.528, Tri missing=0.457): 0.492; d2d4 (SF cp20=0.518, Tri cp40=0.537): 0.527 + agreement bonus.
+        require(dt.bestmove == "d2d4", "triumvirate opening expected d2d4, got " + dt.bestmove);
+        require(dt.engineSource == "fusion-triumvirate", "triumvirate source wrong: " + dt.engineSource);
+        require(dt.positionClass == "opening", "triumvirate opening class wrong: " + dt.positionClass);
+        auto findTriCand = [](const FusionDecision& d, const std::string& mv) -> const FusedCandidate* {
+            for (const auto& c : d.merged) {
+                if (c.move == mv) return &c;
+            }
+            return nullptr;
+        };
+        const FusedCandidate* cE4 = findTriCand(dt, "e2e4");
+        const FusedCandidate* cD4 = findTriCand(dt, "d2d4");
+        require(cE4 && cE4->inSf && !cE4->inTri && cE4->triScore > 0.0, "e2e4 tri fields wrong");
+        require(cD4 && cD4->inSf && cD4->inTri && cD4->inTri && cD4->triTop, "d2d4 should be in SF+Tri");
+        require(std::abs(cE4->triScore - (expectedFromCp(40) - 0.08)) < 1e-6,
+                "missing Tri penalty wrong: " + std::to_string(cE4->triScore));
+        // Agreement bonus: d2d4 gets +0.01 on top of weighted expected score.
+        double d4Weighted = 0.50 * expectedFromCp(20) + 0.50 * expectedFromCp(40);
+        require(std::abs(cD4->baseScore - (d4Weighted + 0.01)) < 1e-6,
+                "Tri agreement bonus wrong: " + std::to_string(cD4->baseScore));
+
+        // Tri missing penalty override.
+        FusionConfig tcfgPen = tcfg;
+        tcfgPen.triMissingPenalty = 0.20;
+        FusionDecision dtPen = fuseCandidates(startPos, sfT, lcOff, triT, tcfgPen);
+        const FusedCandidate* cE4Pen = findTriCand(dtPen, "e2e4");
+        require(cE4Pen && std::abs(cE4Pen->triScore - (expectedFromCp(40) - 0.20)) < 1e-6,
+                "tri_missing_penalty override wrong");
+
+        // Missing engine weights: Tri fails -> SF 1.0; SF fails -> Tri 1.0.
+        SearchResult triFail;
+        triFail.ok = false;
+        FusionDecision dTriFail = fuseCandidates(startPos, sfT, lcOff, triFail, tcfg);
+        require(dTriFail.ok && dTriFail.weightSf == 1.0 && dTriFail.weightTri == 0.0 &&
+                    dTriFail.bestmove == "e2e4" && dTriFail.engineSource == "stockfish",
+                "tri failed fallback wrong");
+        SearchResult sfFail;
+        sfFail.ok = false;
+        FusionDecision dSfFail = fuseCandidates(startPos, sfFail, lcOff, triT, tcfg);
+        require(dSfFail.ok && dSfFail.weightSf == 0.0 && dSfFail.weightTri == 1.0 &&
+                    dSfFail.bestmove == "d2d4" && dSfFail.engineSource == "triumviratus",
+                "sf failed fallback wrong");
+
+        // Lc0 enabled: three-way normalization + consensus when all agree.
+        FusionDecision d3 = fuseCandidates(startPos, sfT, lc, triT, tcfg);
+        require(d3.ok && std::abs(d3.weightSf + d3.weightTri + d3.weightLc0 - 1.0) < 1e-9 &&
+                    d3.weightSf > 0.0 && d3.weightTri > 0.0 && d3.weightLc0 > 0.0,
+                "triumvirate three-way weights wrong");
+        SearchResult triAgree = sfT;
+        FusionDecision dCons = fuseCandidates(startPos, sfT, lcOff, triAgree, tcfg);
+        require(dCons.bestmove == "e2e4" && dCons.engineSource == "fusion-consensus",
+                "triumvirate consensus source wrong: " + dCons.engineSource);
+
+        // Telemetry: triumvirate mode includes w_tri/tri; hybrid summary unchanged.
+        const std::string tsum = fusionSummary(dt);
+        require(tsum.find("w_tri=") != std::string::npos && tsum.find("tri=1") != std::string::npos &&
+                    tsum.find("w_sf=") != std::string::npos && tsum.find("chosen=") != std::string::npos &&
+                    tsum.find("merged=") != std::string::npos,
+                "triumvirate telemetry missing fields: " + tsum);
+        const std::string hsum = fusionSummary(d1);
+        require(hsum.find("w_tri=") == std::string::npos && hsum.find(" tri=") == std::string::npos,
+                "hybrid telemetry unexpectedly changed: " + hsum);
+
+        // Opt-in use_tri_wdl: WDL 0.95 vs cp0 0.50 changes triScore.
+        SearchResult sfZero;
+        sfZero.ok = true;
+        sfZero.bestmove = "e2e4";
+        sfZero.candidates = {mkCand("e2e4", 1, true, 0)};
+        SearchResult triWdl = triT;
+        triWdl.candidates[0].hasCp = true;
+        triWdl.candidates[0].cp = 0;
+        triWdl.candidates[0].hasWdl = true;
+        triWdl.candidates[0].wdlWin = 0.95;
+        triWdl.candidates[0].wdlDraw = 0.0;
+        triWdl.candidates[0].wdlLoss = 0.05;
+        FusionConfig tWdl = tcfg;
+        tWdl.useTriWdl = true;
+        FusionDecision dWdlOff = fuseCandidates(startPos, sfZero, lcOff, triWdl, tcfg);
+        FusionDecision dWdlOn = fuseCandidates(startPos, sfZero, lcOff, triWdl, tWdl);
+        const FusedCandidate* wOff = findTriCand(dWdlOff, "d2d4");
+        const FusedCandidate* wOn = findTriCand(dWdlOn, "d2d4");
+        require(wOff && wOn && std::abs(wOff->triScore - 0.5) < 1e-9 &&
+                    std::abs(wOn->triScore - 0.95) < 1e-9,
+                "use_tri_wdl expected score wrong");
+
+        // Tri mate gate: Tri top mate-in-1 protects mating move over SF top.
+        SearchResult triMateM;
+        triMateM.ok = true;
+        triMateM.bestmove = "f7g7";
+        triMateM.candidates = {mkCand("f7g7", 1, false, 0, true, 1), mkCand("f7b7", 2, true, 300)};
+        SearchResult sfOther;
+        sfOther.ok = true;
+        sfOther.bestmove = "f7b7";
+        sfOther.candidates = {mkCand("f7b7", 1, true, 100)};
+        FusionDecision dMat = fuseCandidates(matePos, sfOther, lcOff, triMateM, tcfg);
+        require(dMat.ok && dMat.positionClass == "tactical" && dMat.bestmove == "f7g7",
+                "tri mate gate failed, got " + dMat.bestmove);
+        require(std::abs(dMat.weightSf - 0.70) < 1e-9 && std::abs(dMat.weightTri - 0.30) < 1e-9,
+                "tri tactical weights wrong");
+        const FusedCandidate* f7b7 = findTriCand(dMat, "f7b7");
+        bool sawTriMatePenalty = false;
+        if (f7b7) {
+            for (const auto& fl : f7b7->tacticalFlags) {
+                if (fl == "tri_mate_penalty") sawTriMatePenalty = true;
+            }
+        }
+        require(sawTriMatePenalty, "expected tri_mate_penalty flag on non-mating move");
+    }
+
     std::cout << "FUSION_UNIT_TESTS_PASS" << std::endl;
 
     // 5. Level 3 ranker integration (if trained model file exists).
@@ -366,6 +503,22 @@ int main() {
         // Safety gate still protects mate-in-1 even with ranker active.
         FusionDecision rmate = fuseCandidates(matePos, sfMate, lcTact, rc, &ranker);
         require(rmate.ok && rmate.bestmove == "f7g7", "ranker bypassed mate safety floor");
+
+        // Triumvirate: old Lc0-trained ranker must NOT apply unless tri_ranker_compat=true.
+        SearchResult triEmpty;
+        triEmpty.ok = false;
+        FusionConfig triRc = cfg;
+        triRc.rankerEnabled = true;
+        triRc.rankerWeight = 0.35;
+        triRc.rankerConfidenceThreshold = 0.0;
+        triRc.triRankerCompat = false;
+        FusionDecision triNoR = fuseCandidates(startPos, sf, lc, triEmpty, triRc, &ranker);
+        require(triNoR.ok && !triNoR.rankerUsed && triNoR.rankerWeight == 0.0,
+                "tri ranker must be gated off by default");
+        triRc.triRankerCompat = true;
+        FusionDecision triWithR = fuseCandidates(startPos, sf, lc, triEmpty, triRc, &ranker);
+        require(triWithR.ok && triWithR.rankerUsed && std::abs(triWithR.rankerWeight - 0.35) < 1e-9,
+                "tri ranker opt-in compat failed");
 
         // Inference latency benchmark (< 2 ms per position target).
         const int iters = 2000;
@@ -422,6 +575,20 @@ int main() {
             if (c.move == "d1d5" && c.syzHas && c.syzWdl == 0) sawSyzWdl = true;
         }
         require(sawSyzWdl, "d1d5 should be marked Syzygy draw");
+
+        // Triumvirate mode uses the same exact Syzygy root override.
+        SearchResult triKqk;
+        triKqk.ok = true;
+        triKqk.bestmove = "d1d5";
+        triKqk.candidates = {mkCand("d1d5", 1, true, 200)};
+        FusionConfig tcfgSyz = cfg;
+        tcfgSyz.mode = "triumvirate";
+        FusionDecision dsyzTri = fuseCandidates(kqkPos, sfKqk, lcKqk, triKqk, tcfgSyz, nullptr, &tb);
+        require(dsyzTri.ok && dsyzTri.syzygyUsed, "tri syzygy routing not active");
+        require(dsyzTri.bestmove == "e1f2", "tri syzygy should pick e1f2, got " + dsyzTri.bestmove);
+        require(dsyzTri.triAvailable &&
+                    std::abs(dsyzTri.weightSf + dsyzTri.weightTri + dsyzTri.weightLc0 - 1.0) < 1e-9,
+                "tri syzygy weights wrong");
         std::cout << "SYZYGY_UNIT_TESTS_PASS" << std::endl;
     } else {
         std::cout << "SYZYGY_UNIT_TESTS_SKIP: bench/syzygy missing" << std::endl;
