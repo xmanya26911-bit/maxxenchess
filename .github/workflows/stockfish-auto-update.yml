@@ -1,0 +1,84 @@
+name: Stockfish Auto-Update
+
+on:
+  schedule:
+    # Check every 6 hours (UTC). Adjust or add workflow_dispatch for manual runs.
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check/download/verify without committing changes"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/stockfish-auto-update.yml"
+      - "scripts/update_stockfish_dev.py"
+      - "scripts/fetch_stockfish_dev.py"
+      - "tests/test_update_stockfish_dev.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stockfish-auto-update
+  cancel-in-progress: false
+
+jobs:
+  auto-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run local updater unit tests
+        run: python tests/test_update_stockfish_dev.py
+
+      - name: Check and apply latest official Stockfish release
+        id: update
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ARGS=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="--dry-run"
+          fi
+          python scripts/update_stockfish_dev.py $ARGS
+
+      - name: Validate pin files and fetch script
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/fetch_stockfish_dev.py scripts/update_stockfish_dev.py
+          python scripts/fetch_stockfish_dev.py --help >/dev/null
+          python -c "import json; d=json.load(open('config/stockfish_dev.lock.json', encoding='utf-8')); assert d.get('release_tag') and d.get('uci_id_name')"
+
+      - name: End-to-end fetch check (Linux)
+        if: steps.update.outputs.updated == 'true'
+        run: python scripts/fetch_stockfish_dev.py --platform linux
+
+      - name: Commit and push updated Stockfish pin
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- scripts/fetch_stockfish_dev.py config/stockfish_dev.lock.json; then
+            echo "No Stockfish update to commit."
+            exit 0
+          fi
+          NEW_TAG=$(python -c "import json; print(json.load(open('config/stockfish_dev.lock.json', encoding='utf-8'))['release_tag'])")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/fetch_stockfish_dev.py config/stockfish_dev.lock.json
+          git commit -m "chore(stockfish): auto-update to ${NEW_TAG} [skip ci]"
+          git push origin "HEAD:${{ github.ref_name }}"

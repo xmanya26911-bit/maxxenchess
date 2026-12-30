@@ -48,7 +48,7 @@ cmake --build D:\MAXXENCHESS\build
 #   build\maxxen-1.0.0.exe --config config\maxxen_sf.toml
 ```
 
-- Linux: `python3 scripts/fetch_stockfish_dev.py` installs `engines/stockfish-dev/stockfish` (chmod +x) after verifying the official `stockfish-linux-x86-64-universal.tar.gz` (SHA `0b2b3c7b...`); set `engines.stockfish.path = "engines/stockfish-dev/stockfish"` in `config/maxxen_sf_dev.toml` (or pass a host-edited copy).
+- Linux: `python3 scripts/fetch_stockfish_dev.py` installs `engines/stockfish-dev/stockfish` (chmod +x) after verifying the official `stockfish-linux-x86-64-universal.tar.gz` (current SHA-256 is pinned in `scripts/fetch_stockfish_dev.py` / `config/stockfish_dev.lock.json` and kept up to date by GitHub Actions); set `engines.stockfish.path = "engines/stockfish-dev/stockfish"` in `config/maxxen_sf_dev.toml` (or pass a host-edited copy).
 - The fetch script only writes under `engines/stockfish-dev/` and never modifies the pinned `engines/stockfish-19/` binary. `config/maxxen.toml` and `config/maxxen_gpu.toml` remain the protected M4/M6 hybrid profiles.
 
 ## Triumvirate Quick Start (M8)
@@ -73,6 +73,16 @@ python D:\MAXXENCHESS\scripts\fetch_triumviratus.py
 - `scripts/run_sprt.py` adds `--matchup maxxen_vs_tri` / `maxxen_vs_opp`, `--opp-exe`, `--opp-name`, `--opp-file`, `--internal-tri-exe`, `--tri-threads`, `--tri-hash`, `--tri-multipv`, `--tri-move-overhead-ms`, `--tri-eval-file` for fair MAXXEN-Triumvirate vs Stockfish dev / Triumviratus SPRT matches.
 - **Automatic thread-budget profile (Option B, `config/maxxen_auto.toml`, `--thread-budget N` / `MAXXEN_THREAD_BUDGET`):** with `auto_thread_profile=true`, MAXXEN always runs **Stockfish latest only** in SF-only hybrid mode (`fusion.mode="hybrid"`, Triumviratus/Lc0/ranker off). A budget < `auto_8t_min_threads` (8) runs `stockfish.threads = min(auto_sf_4t_threads, budget)` (4→4T, 2→2T) with `stockfish.multipv = auto_sf_multipv` (1); a budget ≥ 8 (e.g. 8 or 12) runs `stockfish.threads = auto_sf_8t_threads` (8T) with MultiPV 1. Runtime budget resolution is CLI `--thread-budget N` > env `MAXXEN_THREAD_BUDGET` > hardware concurrency (min 1), logged to stderr as `auto_thread_profile budget=<B> branch=sf_only sf_threads=<T> mpv=1 tri=off mode=hybrid`. Triumviratus support stays optional (`config/maxxen_triumvirate.toml`, `fusion.mode="triumvirate"`) and is never enabled by the auto profile.
 - **Honest status:** M8 integration, unit tests, fetch tooling and local smoke are complete. M8 8-game/arm pilot was provisional negative/neutral for the 2T+2T SF+Triumviratus split (a1 Maxxen-Triumvirate 2T+2T vs SF dev 0W/4D/4L, LLR -0.3247; a2 vs Tri 9.0 2W/2D/4L, LLR -0.0849; a3 SF-only 4T vs Tri 9.0 3W/4D/1L, LLR +0.1080; a4 wrapper SF dev 4T vs SF dev 4T 2W/5D/1L, LLR +0.0605), and **no strength claim is made over latest Stockfish dev or Triumviratus 9.0**. M7 SF-only vs Stockfish 19 remains +63.88 Elo / LLR +3.342 (different Stockfish versions, equal 4T/512, 1 s/move UHO-200, disclosed). The auto 8T branch is resource-asymmetric (8T Maxxen vs 4T opponent) and must be disclosed separately. See [M8 Report](docs/M8_REPORT.md).
+
+## Automatic Stockfish Updates (GitHub Actions)
+
+MAXXEN tracks new official Stockfish releases automatically — no manual pin edits needed:
+
+- **Workflow:** [`.github/workflows/stockfish-auto-update.yml`](.github/workflows/stockfish-auto-update.yml) runs every 6 hours (`cron: "23 */6 * * *"`), on manual **Actions → Stockfish Auto-Update → Run workflow** (optional `dry_run` checkbox), and on pushes touching the updater/fetch script/tests.
+- **What it does:** `scripts/update_stockfish_dev.py` queries the official `official-stockfish/Stockfish` releases API, picks the newest non-draft release with both universal x86-64 assets (`stockfish-windows-x86-64-universal.zip` and `stockfish-linux-x86-64-universal.tar.gz`), downloads and verifies archive SHA-256 (including GitHub asset digest), extracts both binaries and records their SHA-256s, probes the Linux binary UCI identity, then updates `scripts/fetch_stockfish_dev.py` (AUTO-PIN block) and `config/stockfish_dev.lock.json`. If anything changed, the workflow commits and pushes with `github-actions[bot]` (`chore(stockfish): auto-update to <tag> [skip ci]`).
+- **Requirement:** repository Actions must be enabled; the workflow uses the built-in `GITHUB_TOKEN` with `permissions: contents: write` (already declared in the YAML). If `main` is branch-protected, allow the Actions bot or convert the final step to a PR.
+- **After an auto-update:** run `python scripts/fetch_stockfish_dev.py` locally to install the newly pinned Stockfish binary into `engines/stockfish-dev/` (`config/maxxen_auto.toml` and `config/maxxen_sf_dev.toml` already point there). Historical M7/M8 report sections document the versions tested at the time; the live pin is always `config/stockfish_dev.lock.json`.
+- Quick local check without downloading: `python scripts/update_stockfish_dev.py --check` (prints current/latest tag and `STATUS=up_to_date|update_available`).
 
 ## Documentation
 
@@ -140,4 +150,5 @@ python D:\MAXXENCHESS\tests\test_m4_end_to_end.py --skip-match
 # "uci`nisready`nquit" | & D:\MAXXENCHESS\build\maxxen-1.0.0.exe --config D:\MAXXENCHESS\config\maxxen_gpu.toml
 python D:\MAXXENCHESS\scripts\lake_sync.py --verify-manifest H:\MAXXENCHESS\manifests\ranker-m6-deep-bt4-release.json
 python D:\MAXXENCHESS\scripts\lake_sync.py --verify-manifest H:\MAXXENCHESS\manifests\baseline-lock-m6.json
+python D:\MAXXENCHESS\tests\test_update_stockfish_dev.py
 ```

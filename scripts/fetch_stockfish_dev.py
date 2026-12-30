@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Fetch and verify official Stockfish dev-20261229-8af363cd for MAXXEN SF-only play.
+"""Fetch and verify the pinned official Stockfish release for MAXXEN SF-only play.
 
 Downloads the official universal release asset for the host platform, verifies
 the archive SHA-256, extracts the engine binary, verifies its SHA-256, installs
 it under engines/stockfish-dev/, and checks the UCI identity line. Keeps the
 pinned Stockfish 19 binary under engines/stockfish-19/ untouched.
+
+The pin block below is updated automatically by
+scripts/update_stockfish_dev.py (GitHub Actions: .github/workflows/stockfish-auto-update.yml).
 """
 from __future__ import annotations
 
@@ -22,13 +25,12 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+# BEGIN AUTO-PIN (managed by scripts/update_stockfish_dev.py; do not edit by hand)
 RELEASE_TAG = "stockfish-dev-20261229-8af363cd"
 RELEASE_BASE_URL = (
     "https://github.com/official-stockfish/Stockfish/releases/download/" + RELEASE_TAG
 )
 EXPECTED_UCI_ID = "id name Stockfish dev-20261229-8af363cd"
-REPO_ROOT = Path(__file__).resolve().parent.parent
-
 ASSETS = {
     "windows": {
         "url": f"{RELEASE_BASE_URL}/stockfish-windows-x86-64-universal.zip",
@@ -49,6 +51,8 @@ ASSETS = {
         "needs_chmod": True,
     },
 }
+# END AUTO-PIN
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def detect_platform() -> str:
