@@ -8,6 +8,12 @@ Dates and times use UTC from the repository history (`git log`).
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [1.0.1] - 2026-12-30
+
+**Release tag `v1.0.1`** marks the first tagged release containing the M7 SF-only profile, the M8 Triumviratus 9.0 integration and Option B SF-latest-only automatic thread profile, the monthly Stockfish auto-update workflow, repository CI/governance polish, and the master knowledge base. Historical tag `v1.0.0` remains at the M6 commit `f05f845`.
+
 ### Added
 
 - **M7 SF-only release profile (`7c18bb3`, 2026-12-30):**
@@ -24,7 +30,7 @@ Dates and times use UTC from the repository history (`git log`).
   - `scripts/run_sprt.py --thread-budget` dry-run metadata and unit tests; live stderr line `[maxxen] auto_thread_profile budget=<B> branch=sf_only sf_threads=<T> mpv=1 tri=off mode=hybrid`.
 - **Stockfish auto-update workflow (`5a5c653`, 2026-12-30):**
   - `.github/workflows/stockfish-auto-update.yml`, `scripts/update_stockfish_dev.py`, `config/stockfish_dev.lock.json`, and `tests/test_update_stockfish_dev.py` to check official Stockfish releases, verify Windows/Linux universal archive and binary SHA-256 hashes, probe Linux UCI identity, and update pin files.
-- **Repository polish and governance (2026-12-30, unreleased):**
+- **Repository polish and governance (2026-12-30, v1.0.1):**
   - Added MIT `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant v2.1), `SECURITY.md`, `CITATION.cff`, `CHANGELOG.md`, `.gitattributes`, and `.editorconfig`.
   - Added GitHub Actions CI (`.github/workflows/ci.yml`: Ubuntu C++ build, headless tests, UCI auto-profile smoke; Python syntax/unit tests and pin manifest validation), Dependabot (`.github/dependabot.yml`, monthly GitHub Actions updates), issue templates (`.github/ISSUE_TEMPLATE/{bug_report.yml,feature_request.yml,config.yml}`), and PR template (`.github/pull_request_template.md`).
   - Updated `.gitignore` and README/knowledge-base documentation for the final 1.0.0 repository state.
@@ -110,5 +116,6 @@ and ranker weights.
 - Tagged release **`v1.0.0`** at `f05f845` and added `docs/M6_REPORT.md`.
 - Post-tag docs addendum `6987fd4` (2026-12-29): round-2 deep-BT4 unseen-batch validation confirmed the promoted Profile B model was unchanged.
 
-[Unreleased]: https://github.com/xmanya26911-bit/maxxenchess/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/xmanya26911-bit/maxxenchess/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.1
 [1.0.0]: https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.0

@@ -2,8 +2,8 @@
 
 > **Document status:** Single source of truth for website builders, future AI agents, and maintainers.
 > **Repository:** `https://github.com/xmanya26911-bit/maxxenchess` (branch `main`) · local `D:\MAXXENCHESS`
-> **Release tag:** `v1.0.0` → commit `f05f845` (M6, 2026-12-29)
-> **Code baseline at writing:** repo-polish commit on `main` (latest `main` commit; run `git log -1` for its SHA; follows `5a5c653`), adding LICENSE, THIRD_PARTY_NOTICES, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CITATION.cff, CHANGELOG, .gitattributes, .editorconfig, `.github/workflows/ci.yml`, Dependabot, issue/PR templates, CODEOWNERS, monthly Stockfish auto-update schedule, refreshed README and this file. Everything below is verified against git history, reports, configs, and hashes.
+> **Latest release tag:** `v1.0.1` → final `main` release commit (includes M7 SF-only profile, M8 Triumviratus/Option B, monthly Stockfish auto-update, CI/governance polish, and this knowledge base; see [GitHub Releases](https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.1)). Historical tag: `v1.0.0` → `f05f845` (M6, 2026-12-29).
+> **Code baseline at writing:** `v1.0.1` release commit on `main` (run `git log -1` for the SHA; follows `5a5c653`), adding LICENSE, THIRD_PARTY_NOTICES, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CITATION.cff, CHANGELOG, .gitattributes, .editorconfig, `.github/workflows/ci.yml`, Dependabot, issue/PR templates, CODEOWNERS, monthly Stockfish auto-update schedule, refreshed README and this file. Everything below is verified against git history, reports, configs, and hashes.
 > **Compiled:** 2026-12-30 (UTC) from verified repository evidence and `stage/knowledge_dumps/*.md`. Where a fact is dynamic or workspace-dependent it is explicitly tagged **[DYNAMIC]** or noted with its scope.
 
 ---
@@ -92,7 +92,7 @@ All dates from `git log` (UTC dates) and milestone reports.
 | **M7 — SF-only pivot & release** | 2026-12-29/30 | `5bfdacf` (`maxxen_sf.toml`), `73d4909` (`--internal-sf-exe`), **`7c18bb3`** (release) | Removed Lc0 from active play (`engines.lc0.enabled=false`, hybrid mode `w_sf=1.00 w_lc0=0.00`), official SF `dev-20261229-8af363cd` acquired, `config/maxxen_sf_dev.toml` (4T/512 MPV1 MO30, ranker/Lc0 off, 5-piece Syzygy), `scripts/fetch_stockfish_dev.py`; long Kaggle CPU SPRT v12–v16 crossed +2.944 (final 352 g +63.88 Elo, LLR +3.3415 vs SF19); local Syzygy arm 160 g +37.05 (LLR +0.824, directional); dedicated SF-only ranker negative → ranker OFF |
 | **M8 — Triumviratus 9.0 + Option B** | 2026-12-30 | **`5bced61`** (Tri integration), **`5e5af41`** (Option B) | `[engines.triumviratus]`, `fusion.mode="triumvirate"`, additive telemetry/JSONL `tri_*` fields, `config/maxxen_triumvirate.toml`, `scripts/fetch_triumviratus.py`, `run_sprt.py` generic opponent/Tri flags, `tests/test_supervisor_tri.cpp`; offline parity 5e-7; M8 8-game/arm pilot provisionally negative/neutral; Option B `config/maxxen_auto.toml` + `--thread-budget` / `MAXXEN_THREAD_BUDGET` / hardware concurrency → SF-latest-only auto (4T→4T MPV1, ≥8T→8T MPV1, tri/lc0/ranker off); 200 config checks PASS |
 | **Stockfish auto-update workflow** | 2026-12-30 | **`5a5c653`** | `.github/workflows/stockfish-auto-update.yml` + `scripts/update_stockfish_dev.py` + `config/stockfish_dev.lock.json` + `tests/test_update_stockfish_dev.py`; auto-pins official SF dev release (initial cron every 6 h, changed to monthly in polish) |
-| **Repository polish (final 1.0.0 prep)** | 2026-12-30 | repo-polish commit on `main` (latest `main` commit; `git log -1`; follows `5a5c653`) | MIT `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant v2.1), `SECURITY.md`, `CITATION.cff`, `CHANGELOG.md`, `.gitattributes`, `.editorconfig`; `.github/workflows/ci.yml`, `.github/dependabot.yml`, issue templates, PR template, `CODEOWNERS`; `.gitignore` updated (`/scripts/kaggle_acc2*.py`, helpers moved to `stage/kaggle_acc2/`); auto-update cron aligned to monthly `"23 6 1 * *"` (~30 days); refreshed `README.md` + this knowledge base |
+| **Repository polish & release `v1.0.1`** | 2026-12-30 | repo-polish commit on `main` (tagged `v1.0.1`; see GitHub Releases) | MIT `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant v2.1), `SECURITY.md`, `CITATION.cff`, `CHANGELOG.md`, `.gitattributes`, `.editorconfig`; `.github/workflows/ci.yml`, `.github/dependabot.yml`, issue templates, PR template, `CODEOWNERS`; `.gitignore` updated (`/scripts/kaggle_acc2*.py`, helpers moved to `stage/kaggle_acc2/`); auto-update cron aligned to monthly `"23 6 1 * *"` (~30 days); refreshed `README.md` + this knowledge base |
 
 ---
 
@@ -431,11 +431,11 @@ python tests/test_run_sprt_llr.py
 
 ### 9.3 GitHub Actions workflows
 
-- **CI (`.github/workflows/ci.yml`, 5,579 B, SHA `8ae27758929c568cd662a3fdf4d0cc3e777d72a1067ad6c16efb21525b1bab7c`):** on `push`/`pull_request` to `main` + `workflow_dispatch`; `permissions: contents: read`; concurrency cancel-in-progress.
+- **CI (`.github/workflows/ci.yml`, 5,579 B, SHA `071fec0ef6de26561a7228ac10900469bec8535b2cbcc6c05a134668f019fd23`):** on `push`/`pull_request` to `main` + `workflow_dispatch`; `permissions: contents: read`; concurrency cancel-in-progress.
   - Job `cpp` (ubuntu-latest): optional ccache cache, CMake Release configure/build, run `maxxen_fusion_tests`, `maxxen_config_uci_tests`, `maxxen_supervisor_tests`, UCI headless smoke asserting `uciok` and exact stderr line `auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid`.
   - Job `python` (ubuntu-latest, Python 3.12): `py_compile scripts/*.py tests/*.py`; `test_update_stockfish_dev.py`; `test_run_sprt_llr.py`; `fetch/update --help` + `config/stockfish_dev.lock.json` sanity; creates gitignored `stage/` fixture stubs and runs `test_run_sprt_config.py` with `MAXXEN_HOME=${{ github.workspace }}`. No secrets, no external engine downloads, no network-dependent tests.
   - **Actions note:** the workflow status badge turns green after repository Actions is enabled and the workflow runs on GitHub; local clean-archive simulation of the exact CI steps PASSED.
-- **Stockfish Auto-Update (`.github/workflows/stockfish-auto-update.yml`, 3,005 B, SHA `68679dbe55d93e03265cb8e8da852786b374b801fe3c81ed33e4ef75d77c53e7`):**
+- **Stockfish Auto-Update (`.github/workflows/stockfish-auto-update.yml`, 3,005 B, SHA `4764cf56624cf1c6de0c9f596f9c3e924bc6f914551fdf1cbd7827a7c5308e47`):**
   - Schedule: **monthly on the 1st at 06:23 UTC ≈ every 30 days** (`cron: "23 6 1 * *"`; cron cannot express an exact 30-day interval; aligned from the initial 6-hour cron during repo polish).
   - Triggers: `workflow_dispatch` (optional `dry_run` boolean) + `push` on `main` touching the workflow, updater, fetch script, or its unit test.
   - Permissions `contents: write`; runs `tests/test_update_stockfish_dev.py`, `scripts/update_stockfish_dev.py` (with `--dry-run` if requested), validates pin files/fetch script, Linux end-to-end fetch check when updated, commits/pushes changed `scripts/fetch_stockfish_dev.py` + `config/stockfish_dev.lock.json` as `github-actions[bot]` with `chore(stockfish): auto-update to <tag> [skip ci]`.
@@ -444,10 +444,10 @@ python tests/test_run_sprt_llr.py
 
 ### 9.4 Governance, protected files, release/verification process
 
-- **License/governance:** MIT `LICENSE` (`Copyright (c) 2026 MAXXEN Contributors / xmanya26911-bit`); `third_party/` MIT licenses preserved verbatim; external engines and tools (Stockfish, Lc0, Triumviratus 9.0, CuteChess CLI) are separate GPL-3.0 executables not redistributed; `CONTRIBUTING.md` (prereqs, build/test, coding standards, protected table, PR process, no copyleft copying into MIT tree); `CODE_OF_CONDUCT.md` (Contributor Covenant v2.1); `SECURITY.md` (GitHub Security Advisories, scope incl. UCI supervisor/process/TOML/JSONL/Syzygy/ranker and SHA-256 verification in download scripts); `CITATION.cff` (CFF 1.2.0, version 1.0.0, date-released 2026-12-30); `CHANGELOG.md` (Keep a Changelog; `[1.0.0] - 2026-12-29` at `f05f845`; post-tag M7/M8/Option B/auto-update/polish under `[Unreleased]`).
+- **License/governance:** MIT `LICENSE` (`Copyright (c) 2026 MAXXEN Contributors / xmanya26911-bit`); `third_party/` MIT licenses preserved verbatim; external engines and tools (Stockfish, Lc0, Triumviratus 9.0, CuteChess CLI) are separate GPL-3.0 executables not redistributed; `CONTRIBUTING.md` (prereqs, build/test, coding standards, protected table, PR process, no copyleft copying into MIT tree); `CODE_OF_CONDUCT.md` (Contributor Covenant v2.1); `SECURITY.md` (GitHub Security Advisories, scope incl. UCI supervisor/process/TOML/JSONL/Syzygy/ranker and SHA-256 verification in download scripts); `CITATION.cff` (CFF 1.2.0, version 1.0.1, date-released 2026-12-30); `CHANGELOG.md` (Keep a Changelog; `[1.0.1] - 2026-12-30` tagged release containing M7/M8/Option B/auto-update/polish; historical `[1.0.0] - 2026-12-29` at `f05f845`).
 - **Protected baselines (hashes in §6.1):** do not edit without explicit audit, re-lock, disclosure, and maintainer approval. `config/maxxen_auto.toml` and `config/maxxen_triumvirate.toml` are guarded by `maxxen_config_uci_tests` (200 checks) but not hash-frozen. `scripts/fetch_stockfish_dev.py` is only updated via `scripts/update_stockfish_dev.py` AUTO-PIN or verified PRs.
 - **Release / update checklist:** make changes on a branch → run C++ build + 3 C++ tests + headless UCI smoke + Python stdlib tests → confirm protected hashes unchanged → update docs/CHANGELOG → pass CI → commit/push → (for releases) tag + publish release notes/assets (binaries/rankers are gitignored and attached/archived separately) → archive any new artifacts with `scripts/lake_sync.py` + `--verify-manifest`.
-- **Tag note (disclosed):** `v1.0.0` remains at `f05f845` (M6); `main` carries M7/M8/Option B/auto-update/polish after the tag, and `CITATION.cff` uses `date-released: 2026-12-30`. A future maintainer may re-tag a post-polish release if desired.
+- **Tag note:** latest release tag **`v1.0.1`** points to the final `main` release commit containing M7/M8/Option B/auto-update/polish (CITATION.cff `version: 1.0.1`, `date-released: 2026-12-30`); historical tag `v1.0.0` remains at `f05f845` (M6).
 
 ---
 
@@ -520,7 +520,7 @@ python tests/test_run_sprt_llr.py
 
 ### 11.2 Hero copy
 
-- **Eyebrow:** `v1.0.0 · C++20 · UCI · MIT`
+- **Eyebrow:** `v1.0.1 · C++20 · UCI · MIT`
 - **Headline:** **MAXXEN 1.0.0 — C++20 Hybrid Chess Engine System**
 - **Subhead:** One UCI engine that supervises independently updateable grandmaster engines, merges MultiPV candidates with phase-aware fusion and 5-piece Syzygy, logs every decision, and ships with a Stockfish-latest-only automatic profile plus optional Triumviratus 9.0 fusion.
 - **Primary CTAs:** `View Verified Results` · `Read M7/M8 Reports` · `GitHub Repository`
@@ -542,7 +542,7 @@ python tests/test_run_sprt_llr.py
 - **2026-12-29 · M5–M6:** Kaggle T4 CUDA Lc0 + BT4 labeling, deep-BT4 GPU ranker (`ced993d2…`), GPU Profile B (`maxxen_gpu.toml`), GPU SPRT v4 inconclusive; tag `v1.0.0` at `f05f845`.
 - **2026-12-29/30 · M7:** SF-only pivot, official Stockfish `dev-20261229-8af363cd`, 352-game SPRT crossing vs Stockfish 19 (59.09%, +63.88 Elo, LLR +3.3415), release commit `7c18bb3`; SF-only ranker rejected; local Syzygy arm directional (+37.05, LLR +0.824).
 - **2026-12-30 · M8:** Triumviratus 9.0 integration (`5bced61`), 3-engine `triumvirate` mode, parity 5e-7, 8-game/arm pilot provisionally negative/neutral; **Option B** SF-latest-only auto profile (`5e5af41`).
-- **2026-12-30 · Automation:** Stockfish auto-update workflow (`5a5c653`), now monthly (1st 06:23 UTC, ≈30 days) + CI + Dependabot + governance/polish to finish 1.0.0.
+- **2026-12-30 · Automation & release:** Stockfish auto-update workflow (`5a5c653`), now monthly (1st 06:23 UTC, ≈30 days) + CI + Dependabot + governance/polish, tagged and published as release **`v1.0.1`**.
 
 ### 11.5 Stats strip (website-ready)
 
@@ -578,7 +578,7 @@ python tests/test_run_sprt_llr.py
 - **Meta description:** `MAXXEN 1.0.0 is an MIT-licensed C++20 UCI chess engine supervisor and fusion wrapper: Stockfish-latest-only automatic thread profile, optional Lc0 and Triumviratus 9.0 fusion, 5-piece Syzygy, MaxxenRanker MLP, JSONL telemetry, and a verifier-audited SPRT result (+63.88 Elo vs Stockfish 19).`
 - **Keywords:** MAXXEN, chess engine, UCI wrapper, Stockfish, Stockfish dev, Leela Chess Zero, Lc0, Triumviratus 9.0, Syzygy tablebases, Fathom, C++20, MaxxenRanker, SPRT, BayesElo, CandidateRecord, chess fusion, open source chess engine, MIT.
 - **Social blurb:** “MAXXEN 1.0.0 is a C++20 hybrid UCI chess engine system that supervises Stockfish and optional Lc0/Triumviratus 9.0, fuses MultiPV candidates with phase-aware weights and 5-piece Syzygy, logs every decision as JSONL, and ships an automatic Stockfish-latest-only profile. Its first SPRT bound crossing is real but scoped: newer official Stockfish dev vs Stockfish 19, 352 games, +63.88 Elo, LLR +3.3415. Limitations are published as openly as results. MIT-licensed, built M0–M8 with a SHA-256 data lake.”
-- **CTA links:** GitHub `https://github.com/xmanya26911-bit/maxxenchess` · Releases `https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.0` · Reports `docs/M7_REPORT.md`, `docs/M8_REPORT.md`, `docs/MAXXEN_1.0.0_KNOWLEDGE_BASE.md` · License `LICENSE`.
+- **CTA links:** GitHub `https://github.com/xmanya26911-bit/maxxenchess` · Latest release `https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.1` · Reports `docs/M7_REPORT.md`, `docs/M8_REPORT.md`, `docs/MAXXEN_1.0.0_KNOWLEDGE_BASE.md` · License `LICENSE`.
 
 ### 11.9 Code snippets (website)
 

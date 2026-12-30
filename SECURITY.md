@@ -4,13 +4,14 @@
 
 | Version | Branch / Tag | Supported |
 |---|---|---|
-| 1.0.0 | `main` (latest commits) and release tag `v1.0.0` (`f05f845`) | Yes (current supported line) |
+| 1.0.1 | `main` and release tag `v1.0.1` | Yes (current release) |
+| 1.0.0 | historical tag `v1.0.0` (`f05f845`, M6) | No (superseded; upgrade to `v1.0.1`) |
 | Earlier pre-release commits | Any other commit | No |
 
-Security fixes are applied to `main`. Release tags may lag behind `main` while
-M7/M8 post-tag features (SF-only profile, Triumviratus integration, Option B
-auto profile, Stockfish auto-update) are finalizing; always check the commit
-SHA when reporting.
+Security fixes are applied to `main`. The latest release tag `v1.0.1` contains
+the M7 SF-only profile, M8 Triumviratus/Option B integration, monthly Stockfish
+auto-update, CI/governance polish, and the master knowledge base; always check
+the commit SHA when reporting.
 
 ## Reporting a Vulnerability
 

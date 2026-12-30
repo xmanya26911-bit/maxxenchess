@@ -30,7 +30,7 @@ body:
     attributes:
       label: MAXXEN commit or version
       description: Output of `git rev-parse HEAD` or the release tag you tested.
-      placeholder: e.g. 5e5af41 or v1.0.0
+      placeholder: e.g. 5e5af41 or v1.0.1
     validations:
       required: true
   - type: dropdown

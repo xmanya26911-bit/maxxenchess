@@ -7,11 +7,13 @@
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Stockfish](https://img.shields.io/badge/base-Stockfish%20latest%20dev-orange)
 ![Triumviratus 9.0](https://img.shields.io/badge/optional-Triumviratus%209.0-8A2BE2)
-![Tag](https://img.shields.io/badge/tag-v1.0.0-blue)
+[![Tag](https://img.shields.io/badge/tag-v1.0.1-blue)](https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.1)
 
 **MAXXEN 1.0.0** is a C++20 hybrid chess engine system and single UCI engine (`maxxen-1.0.0`) that supervises independently updateable external engines, merges their MultiPV candidates through a phase-aware fusion layer with 5-piece Syzygy tablebase support, logs structured `CandidateRecord v1` JSONL telemetry, and optionally applies the trained `MaxxenRanker` candidate-ranking MLP.
 
 The recommended default profile (**Option B**, [`config/maxxen_auto.toml`](config/maxxen_auto.toml)) runs **Stockfish latest only** through the SF-only hybrid path with an automatic thread-budget policy — no GPU, Lc0, or ranker download required. Optional profiles preserve the M6 GPU/CUDA deep-BT4 hybrid (`Stockfish 19 + Lc0 + deep ranker`), the M7 SF-only release profile, and the M8 three-engine **Triumvirate** fusion mode (`Stockfish dev + Triumviratus 9.0`).
+
+**Latest release:** [`v1.0.1`](https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.1) — source release containing the M7 SF-only profile, M8 Triumviratus/Option B, monthly Stockfish auto-update, CI/governance polish, and the master knowledge base. Historical tag [`v1.0.0`](https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.0) remains at M6 (`f05f845`).
 
 > **Honest scope up front:** MAXXEN makes **no “world's best” claim**. Its one verified SPRT bound crossing compares a **newer official Stockfish dev build** wrapped in SF-only MAXXEN against older **Stockfish 19** on an equal-resource 1 s/move profile. Against the same latest Stockfish version at equal resources, wrapper controls are ~50%. See [Verified Results & Honest Caveats](#verified-results--honest-caveats).
 
@@ -154,7 +156,7 @@ python .\scripts\fetch_triumviratus.py          # SHA-256 + UCI verified; Linux 
 - **M8 Triumvirate integration is functionally verified** (0 warnings/forfeits, schema PASS, deterministic parity ~5e-7) but the 8-game/arm pilot shows no strength gain for the 2T+2T split; Option B therefore defaults to SF-latest-only.
 - **The auto 8T branch is resource-asymmetric** (8T MAXXEN vs 4T opponent) and must always be disclosed separately from equal-resource 4T results.
 - **M4/M5 fusion/ranker tuning kept defaults** (`weight_ranker=0.25`, `confidence_fallback_threshold=0.25`); all M5/M6/M7 GPU SPRT LLRs were inside ±2.944.
-- **Data lake count and workflow badges are dynamic/pending:** 1,121 manifests verified on `H:` as of 2026-12-30; Actions badges turn green once Actions is enabled and workflows run. Tag `v1.0.0` points to `f05f845` (M6, 2026-12-29); M7/M8/Option B/auto-update/polish are post-tag commits on `main` (`[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)).
+- **Data lake count is dynamic:** 1,121 manifests verified on `H:` as of 2026-12-30; GitHub Actions CI and Stockfish Auto-Update badges are live and green on `main`. **Latest release:** tag `v1.0.1` points to the final `main` release commit described on this page (includes M7/M8/Option B/Stockfish auto-update/repo polish); historical tag `v1.0.0` remains at `f05f845` (M6, 2026-12-29). See [Releases](https://github.com/xmanya26911-bit/maxxenchess/releases/tag/v1.0.1) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Automatic Stockfish Updates (GitHub Actions)
 
@@ -193,7 +195,7 @@ MAXXEN tracks new official Stockfish releases automatically — no manual pin ed
 - **M7 (`7c18bb3`, parents `5bfdacf`, `73d4909`):** SF-only pivot (`engines.lc0.enabled=false`, hybrid path `w_sf=1.00 w_lc0=0.00`), `config/maxxen_sf.toml` (SF19 control), `config/maxxen_sf_dev.toml` (SF dev `dev-20261229-8af363cd` 4T/512 MPV1 MO30, 5-piece Syzygy `probe_depth=1`/`50move_rule=1`, Lc0/ranker off), `scripts/fetch_stockfish_dev.py`; paired local 40 g favored Profile A MPV1+Syzygy (14/21/5, +79.53, LLR +0.544) over MPV3+mp1raw+Syzygy (14/14/12, +17.39, LLR +0.062); dedicated SF-only ranker negative (not promoted); final SPRT crossing 352 g **+63.88 Elo / LLR +3.3415** vs SF19 (v12–v16 tables in [M7 Report](docs/M7_REPORT.md)); local 160 g Syzygy arm `+37.05 Elo / LLR +0.8238` directional only; protected profiles unchanged.
 - **M8 (`5bced61`, Option B `5e5af41`):** `[engines.triumviratus]`, `fusion.mode="triumvirate"` (SF + Tri + optional Lc0; phase weights, `tri_missing_penalty`, `tri_agreement_bonus`, mate/floor gates, optional `use_tri_wdl`, ranker gated unless `tri_ranker_compat=true`), additive JSONL `tri_*`/`w_tri`/`tri_available` fields, `config/maxxen_triumvirate.toml` (SF dev 2T/512 MPV2 + Tri 9.0 2T/512 MPV2, 4T total, Lc0/ranker off, 5-pc Syzygy), `scripts/fetch_triumviratus.py`, `run_sprt.py` `maxxen_vs_tri`/`maxxen_vs_opp` + `--opp-exe/--opp-name/--opp-file`/`--internal-tri-exe`/`--tri-*`, `tests/test_supervisor_tri.cpp`, `docs/M8_REPORT.md`; **Option B** `config/maxxen_auto.toml` + `--thread-budget`/`MAXXEN_THREAD_BUDGET`/hardware concurrency (SF-latest-only auto, `tri/lc0/ranker` always off); verification `CONFIG_UCI_UNIT_TESTS_PASS checks=200`, `SUPERVISOR_TRI_TESTS_PASS`, M8 local smoke PASS, `M8_AUTO_THREAD_PROFILE_SMOKE_PASS`; honest pilot outcome a1–a4 as tabulated above.
 - **Stockfish auto-update (`5a5c653`):** workflow + updater + lock manifest; schedule now **monthly `23 6 1 * *` ≈ every 30 days** (see above).
-- **Repository polish (`main` HEAD; final 1.0.0 prep):** MIT license, third-party notices, contributing/code-of-conduct/security/citation/changelog, gitattributes/editorconfig, CI workflow, Dependabot, issue/PR templates, CODEOWNERS, `.gitignore` local Kaggle helper ignore, refreshed README + master knowledge base.
+- **Repository polish & release `v1.0.1` (`main`):** MIT license, third-party notices, contributing/code-of-conduct/security/citation/changelog, gitattributes/editorconfig, CI workflow, Dependabot, issue/PR templates, CODEOWNERS, `.gitignore` local Kaggle helper ignore, refreshed README + master knowledge base; tagged `v1.0.1` on the final release commit (historical `v1.0.0` remains M6 `f05f845`).
 
 ## Verification
 
