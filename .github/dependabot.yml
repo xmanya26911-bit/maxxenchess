@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # GitHub Actions used by CI and the Stockfish auto-update workflow.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  # Note: Python scripts and tests are stdlib-only and the repository has no
+  # requirements.txt / pyproject.toml manifest, so no pip ecosystem entry is configured.

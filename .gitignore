@@ -34,3 +34,6 @@
 # Python cache
 __pycache__/
 *.pyc
+
+# Local Kaggle experiment helpers (kept in stage/, never committed)
+/scripts/kaggle_acc2*.py

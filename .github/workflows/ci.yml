@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp:
+    name: C++ build & headless tests (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ${{ runner.os }}-ccache-${{ hashFiles('CMakeLists.txt', 'src/**/*', 'include/**/*', 'tests/**/*', 'third_party/**/*') }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-
+
+      - name: Configure CMake
+        run: |
+          set -euo pipefail
+          LAUNCHERS=""
+          if command -v ccache >/dev/null 2>&1; then
+            LAUNCHERS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release $LAUNCHERS
+
+      - name: Build C++ targets
+        run: cmake --build build --parallel "$(nproc)"
+
+      - name: Run C++ unit tests (headless)
+        run: |
+          set -euo pipefail
+          ./build/maxxen_fusion_tests
+          ./build/maxxen_config_uci_tests
+          ./build/maxxen_supervisor_tests
+
+      - name: UCI headless smoke (auto SF-only profile)
+        run: |
+          set -euo pipefail
+          printf 'uci\nquit\n' | ./build/maxxen-1.0.0 --config config/maxxen_auto.toml --thread-budget 4 \
+            > /tmp/maxxen_uci.out 2> /tmp/maxxen_uci.err
+          grep -q '^uciok$' /tmp/maxxen_uci.out
+          cat /tmp/maxxen_uci.err
+          grep -q 'auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid' /tmp/maxxen_uci.err
+
+  python:
+    name: Python syntax & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax-check all Python scripts and tests
+        run: python -m py_compile scripts/*.py tests/*.py
+
+      - name: Run stdlib-only Python tests
+        env:
+          MAXXEN_HOME: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          python tests/test_update_stockfish_dev.py
+          python tests/test_run_sprt_llr.py
+
+      - name: Validate Stockfish pin files and fetch script
+        run: |
+          set -euo pipefail
+          python scripts/fetch_stockfish_dev.py --help >/dev/null
+          python scripts/update_stockfish_dev.py --help >/dev/null
+          python - <<'PY'
+          import json
+          d = json.load(open('config/stockfish_dev.lock.json', encoding='utf-8'))
+          assert d.get('release_tag') and d.get('uci_id_name'), 'lock manifest incomplete'
+          print('Stockfish pin manifest OK:', d['release_tag'], d['uci_id_name'])
+          PY
+
+      - name: Create gitignored CI fixtures for run_sprt dry-run tests
+        run: |
+          set -euo pipefail
+          mkdir -p stage/opt/profiles stage/sf_dev_20261229/win/stockfish stage/sf_dev_20261229/linux/stockfish
+          cat > stage/opt/profiles/v7_p00_mux_baseline.toml <<'EOF'
+          [engines.stockfish]
+          threads = 2
+          hash_mb = 128
+          multipv = 5
+
+          [engines.lc0]
+          args = ["--backend=multiplexing", "--backend-opts=a(backend=cuda-fp16, gpu=0), b(backend=cuda-fp16, gpu=1)"]
+          threads = 2
+          multipv = 3
+          minibatch_size = 16
+          move_overhead_ms = 30
+          EOF
+          cat > stage/opt/profiles/v7_p20_mux_mpv1_compat_trust.toml <<'EOF'
+          [fusion]
+          sf_mpv1_compat = true
+          sf_mpv1_trust_penalty = 0.10
+          sf_mpv1_trust_cp = 100
+
+          [engines.lc0]
+          move_overhead_ms = 30
+          EOF
+          cat > stage/opt/profiles/v11_sf_only_4t512_mpv5_ced_nosyzygy.toml <<'EOF'
+          [engines.stockfish]
+          threads = 4
+          hash_mb = 512
+          multipv = 5
+          move_overhead_ms = 30
+
+          [fusion]
+          mode = "hybrid"
+          syzygy_dir = ""
+          syzygy_pieces = 5
+
+          [ranker]
+          enabled = true
+          EOF
+          cat > stage/opt/profiles/v11_sf_only_4t512_mpv3_mp1raw.toml <<'EOF'
+          [engines.stockfish]
+          threads = 4
+          hash_mb = 512
+          multipv = 3
+          move_overhead_ms = 30
+
+          [fusion]
+          mode = "hybrid"
+          syzygy_dir = "bench/syzygy"
+          syzygy_pieces = 5
+
+          [ranker]
+          enabled = true
+          EOF
+          cat > stage/opt/profiles/v12_sfdev_eq4t512.toml <<'EOF'
+          [engines.stockfish]
+          path = "stage/sf_dev_20261229/win/stockfish/stockfish-windows-x86-64-universal.exe"
+          threads = 4
+          hash_mb = 512
+          multipv = 1
+          move_overhead_ms = 30
+
+          [engines.lc0]
+          enabled = false
+
+          [fusion]
+          mode = "hybrid"
+          syzygy_dir = ""
+
+          [ranker]
+          enabled = false
+          EOF
+          : > stage/sf_dev_20261229/win/stockfish/stockfish-windows-x86-64-universal.exe
+          : > stage/sf_dev_20261229/linux/stockfish/stockfish-linux-x86-64-universal
+          : > stage/sf_dev_20261229/nn-36f9fbc7c134.nnue
+
+      - name: Run run_sprt dry-run config tests (with CI fixtures)
+        env:
+          MAXXEN_HOME: ${{ github.workspace }}
+        run: python tests/test_run_sprt_config.py

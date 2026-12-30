@@ -1,0 +1,6 @@
+# Default owner for all files in the repository.
+* @xmanya26911-bit
+
+# Protected baselines/models and CI/workflow automation require maintainer review.
+/config/ @xmanya26911-bit
+/.github/ @xmanya26911-bit

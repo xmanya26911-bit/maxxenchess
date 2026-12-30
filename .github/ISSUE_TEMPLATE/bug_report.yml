@@ -1,0 +1,81 @@
+name: Bug report
+description: Report a reproducible problem with MAXXEN 1.0.0.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please search existing issues and the documentation first, and do **not** paste secrets, tokens, or private data.
+
+        For security vulnerabilities, use the private security advisory link on the new-issue page instead of opening a public issue.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of MAXXEN is affected?
+      options:
+        - Engine / UCI bridge
+        - Fusion / ranker / Syzygy
+        - Config profiles (maxxen_auto.toml etc.)
+        - Stockfish auto-update / CI / workflows
+        - Python scripts / data lake
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MAXXEN commit or version
+      description: Output of `git rev-parse HEAD` or the release tag you tested.
+      placeholder: e.g. 5e5af41 or v1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux (Ubuntu/Debian)
+        - Linux (other)
+        - Windows
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands, config file path, and inputs.
+      placeholder: |
+        1. Build with ...
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior / logs
+      description: Paste relevant stdout/stderr/telemetry. Remove tokens and private paths.
+      render: shell
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues, README, and docs/M0..M8 reports before opening this report.
+          required: true
+        - label: I removed secrets, tokens, and private data from logs and attachments.
+          required: true

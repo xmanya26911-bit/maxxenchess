@@ -2,8 +2,9 @@ name: Stockfish Auto-Update
 
 on:
   schedule:
-    # Check every 6 hours (UTC). Adjust or add workflow_dispatch for manual runs.
-    - cron: "23 */6 * * *"
+    # Run monthly on the 1st at 06:23 UTC (~every 30 days; cron cannot express an exact 30-day interval).
+    # Adjust or add workflow_dispatch for manual runs.
+    - cron: "23 6 1 * *"
   workflow_dispatch:
     inputs:
       dry_run:

@@ -1,0 +1,53 @@
+name: Feature request
+description: Suggest an improvement or new capability for MAXXEN 1.0.0.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Please describe the problem first, then the proposed change. Concrete examples, configs, or SPRT evidence are welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of MAXXEN would this change?
+      options:
+        - Engine / UCI bridge
+        - Fusion / ranker / Syzygy
+        - Config profiles (maxxen_auto.toml etc.)
+        - Stockfish auto-update / CI / workflows
+        - Python scripts / data lake
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What problem would this solve, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the desired behavior, config/CLI changes, or workflow impact.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you considered.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I checked README, docs/M0..M8 reports, and existing issues before posting.
+          required: true
+        - label: I understand that performance/strength claims require verified SPRT evidence and honest disclosure of engines, versions, and resources.
+          required: true

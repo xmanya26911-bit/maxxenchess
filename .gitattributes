@@ -1,0 +1,61 @@
+# Normalize all text files to LF in the repository
+* text=auto eol=lf
+
+# Explicit text types (LF)
+*.md text eol=lf
+*.txt text eol=lf
+*.cpp text eol=lf
+*.cc text eol=lf
+*.cxx text eol=lf
+*.hpp text eol=lf
+*.hxx text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.py text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.cff text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sh text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.epd text eol=lf
+*.pgn text eol=lf
+*.log text eol=lf
+
+# Windows scripts keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.vcxproj text eol=crlf
+*.sln text eol=crlf
+
+# Binary files (never normalize or diff as text)
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.a binary
+*.lib binary
+*.pdb binary
+*.gz binary
+*.tgz binary
+*.zip binary
+*.tar binary
+*.7z binary
+*.nnue binary
+*.ranker binary
+*.onnx binary
+*.bin binary
+*.pb binary
+*.pt binary
+*.pth binary
+*.rtbw binary
+*.rtbz binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary

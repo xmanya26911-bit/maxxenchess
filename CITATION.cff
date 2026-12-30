@@ -1,0 +1,52 @@
+cff-version: 1.2.0
+message: "If you use MAXXEN 1.0.0 or its UCI wrapper, fusion profiles, or benchmark tooling in research, please cite this software."
+type: software
+title: "MAXXEN 1.0.0"
+abstract: "MAXXEN 1.0.0 is a C++20 UCI chess engine supervisor and fusion wrapper for independently updateable external engines (Stockfish, optional Leela Chess Zero, optional Triumviratus 9.0), with 5-piece Syzygy tablebase integration, an optional MaxxenRanker candidate-ranking model, and SHA-256-verified baseline and benchmark tooling."
+version: "1.0.0"
+date-released: 2026-12-30
+license: MIT
+repository-code: "https://github.com/xmanya26911-bit/maxxenchess"
+url: "https://github.com/xmanya26911-bit/maxxenchess"
+keywords:
+  - chess
+  - chess-engine
+  - UCI
+  - Stockfish
+  - Leela Chess Zero
+  - Lc0
+  - Syzygy
+  - SPRT
+  - Triumviratus
+  - C++20
+authors:
+  - name: "MAXXEN Contributors"
+  - name: "xmanya26911-bit"
+    website: "https://github.com/xmanya26911-bit"
+contact:
+  - name: "MAXXEN Contributors"
+    website: "https://github.com/xmanya26911-bit/maxxenchess"
+preferred-citation:
+  type: software
+  title: "MAXXEN 1.0.0: C++20 UCI Chess Engine Supervisor and Fusion Wrapper"
+  abstract: "Hybrid UCI engine wrapper integrating Stockfish, Lc0, Triumviratus 9.0, Syzygy tablebases, and MaxxenRanker, released with SPRT-tested SF-only and automatic thread-budget profiles."
+  authors:
+    - name: "MAXXEN Contributors"
+    - name: "xmanya26911-bit"
+      website: "https://github.com/xmanya26911-bit"
+  repository-code: "https://github.com/xmanya26911-bit/maxxenchess"
+  url: "https://github.com/xmanya26911-bit/maxxenchess"
+  version: "1.0.0"
+  date-released: 2026-12-30
+  license: MIT
+  keywords:
+    - chess
+    - chess-engine
+    - UCI
+    - Stockfish
+    - Leela Chess Zero
+    - Lc0
+    - Syzygy
+    - SPRT
+    - Triumviratus
+    - C++20
