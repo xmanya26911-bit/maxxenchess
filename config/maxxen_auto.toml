@@ -1,0 +1,115 @@
+# MAXXEN 1.0.0 automatic SF-only thread-budget profile (M8 Option B).
+# Base MAXXEN 1.0.0 runs official Stockfish dev-20261229-8af363cd ONLY.
+# With auto_thread_profile = true, MAXXEN resolves a runtime thread budget
+# (CLI --thread-budget N > 0, else env MAXXEN_THREAD_BUDGET > 0, else
+# std::thread::hardware_concurrency(), min 1):
+#   budget < auto_8t_min_threads (8):
+#       SF-only hybrid, stockfish.threads = min(auto_sf_4t_threads, budget)
+#       (4T -> 4T, 2T -> 2T), stockfish.multipv = auto_sf_multipv (1),
+#       triumviratus/lc0/ranker off.
+#   budget >= auto_8t_min_threads (8/12/...):
+#       SF-only hybrid, stockfish.threads = auto_sf_8t_threads (8),
+#       stockfish.multipv = auto_sf_multipv (1), triumviratus/lc0/ranker off.
+# Triumviratus support remains optional in code/config (config/maxxen_triumvirate.toml)
+# and is never enabled by this auto profile.
+# Relative paths resolve against MAXXEN_HOME. On Linux override
+# engines.stockfish.path with the Linux binary (scripts/fetch_stockfish_dev.py).
+
+[identity]
+name = "MAXXEN 1.0.0"
+version = "1.0.0"
+baseline_lock = "config/baselines.lock"
+
+[engine]
+primary = "stockfish"
+move_overhead_ms = 30
+log_level = "error"
+auto_thread_profile = true
+auto_8t_min_threads = 8
+auto_sf_4t_threads = 4
+auto_sf_8t_threads = 8
+auto_sf_multipv = 1
+
+[engines.stockfish]
+enabled = true
+path = "engines/stockfish-dev/stockfish.exe"
+args = []
+threads = 4
+hash_mb = 512
+multipv = 1
+move_overhead_ms = 30
+ready_timeout_ms = 30000
+search_grace_ms = 1000
+eval_file = ""
+syzygy_probe_depth = 1
+syzygy_50move_rule = 1
+
+# Optional third engine (disabled by default; not used by the auto profile).
+[engines.triumviratus]
+enabled = false
+path = "engines/triumviratus/Triumviratus_9.0_windows_universal.exe"
+args = []
+threads = 4
+hash_mb = 512
+multipv = 2
+move_overhead_ms = 30
+ready_timeout_ms = 60000
+search_grace_ms = 2000
+eval_file = ""
+syzygy_probe_depth = 1
+syzygy_50move_rule = 1
+
+[engines.lc0]
+enabled = false
+path = "engines/lc0/onnx-dml/lc0.exe"
+args = ["--backend=onnx-cpu"]
+weights = "engines/lc0/t1-256x10-distilled-swa-2432500.pb.gz"
+threads = 2
+multipv = 3
+minibatch_size = 1
+ready_timeout_ms = 120000
+search_grace_ms = 8000
+
+[fusion]
+mode = "hybrid"
+disagreement_eval_gap_cp = 80
+consensus_early_stop = false
+use_sf_wdl = false
+use_lc0_cp = false
+use_tri_wdl = false
+missing_penalty = 0.08
+missing_penalty_clamp = false
+sf_mpv1_compat = false
+sf_mpv1_trust_penalty = 0.0
+sf_mpv1_trust_cp = 100
+tactical_margin_cp = 90
+tactical_floor_cp = 300
+w_sf_opening = 0.55
+w_lc0_opening = 0.45
+w_sf_middlegame = 0.70
+w_lc0_middlegame = 0.30
+w_sf_tactical = 0.85
+w_lc0_tactical = 0.15
+w_sf_endgame = 0.80
+w_lc0_endgame = 0.20
+w_tri_opening = 0.50
+w_tri_middlegame = 0.50
+w_tri_tactical = 0.35
+w_tri_endgame = 0.45
+tri_missing_penalty = -1.0
+tri_agreement_bonus = 0.01
+tri_ranker_compat = false
+syzygy_dir = "bench/syzygy"
+syzygy_pieces = 5
+
+[ranker]
+enabled = false
+model = "models/maxxen1.0.0.ranker"
+weight_ranker = 0.0
+confidence_fallback_threshold = 0.25
+
+[data]
+stage_dir = "stage"
+log_disagreements = true
+log_all = false
+game_id_prefix = "maxxen_auto"

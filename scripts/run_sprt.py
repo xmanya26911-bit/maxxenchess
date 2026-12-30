@@ -32,6 +32,11 @@ SUMMARY_SECTIONS = {"engine", "engines.stockfish", "engines.lc0", "engines.trium
 SUMMARY_KEYS = {
     ("engine", "primary"),
     ("engine", "move_overhead_ms"),
+    ("engine", "auto_thread_profile"),
+    ("engine", "auto_8t_min_threads"),
+    ("engine", "auto_sf_4t_threads"),
+    ("engine", "auto_sf_8t_threads"),
+    ("engine", "auto_sf_multipv"),
     ("engines.stockfish", "enabled"),
     ("engines.stockfish", "path"),
     ("engines.stockfish", "eval_file"),
@@ -440,6 +445,7 @@ def main() -> int:
     ap.add_argument("--tc", default="10+0.1")
     ap.add_argument("--st", type=float, default=0.0, help="Fixed seconds per move (overrides --tc)")
     ap.add_argument("--timemargin", type=int, default=5000)
+    ap.add_argument("--thread-budget", type=int, default=None, help="Pass --thread-budget N to Maxxen (for auto_thread_profile configs)")
     ap.add_argument("--book", default=str(DEV_BOOK))
     ap.add_argument("--openings-seed", type=int, default=None, help="Deterministic shuffle seed for --book (Random(seed).shuffle(indices), same as Kaggle kernel)")
     ap.add_argument("--openings-slice-start", type=int, default=0, help="Start index into book lines (after optional shuffle)")
@@ -912,6 +918,52 @@ def main() -> int:
 
     cmd = [args.cutechess]
     tmp_cfgs: list[Path] = []
+    maxxen_budget_args: list[str] = []
+    if getattr(args, "thread_budget", None) is not None:
+        if args.thread_budget <= 0:
+            raise SystemExit("--thread-budget must be > 0")
+        maxxen_budget_args = ["arg=--thread-budget", f"arg={args.thread_budget}"]
+
+    def maxxen_config_args(cfg_path: Path) -> list[str]:
+        return ["arg=--config", f"arg={cfg_path}", *maxxen_budget_args]
+
+    def auto_profile_meta(eff_summaries: dict) -> dict:
+        primary = next(iter(eff_summaries.values()), {}) if eff_summaries else {}
+        eng = primary.get("engine", {})
+        cli_b = getattr(args, "thread_budget", None)
+        if eng.get("auto_thread_profile") != "true":
+            return {
+                "auto_thread_profile": False,
+                "thread_budget": cli_b,
+                "thread_budget_resolved": cli_b if cli_b is not None else None,
+                "auto_branch_expected": None,
+                "auto_runtime_summary_expected": None,
+            }
+        env_raw = os.environ.get("MAXXEN_THREAD_BUDGET", "")
+        env_b = _as_int(env_raw.strip(), 0) if str(env_raw).strip() else 0
+        hw = os.cpu_count() or 1
+        budget = cli_b if (cli_b is not None and cli_b > 0) else (env_b if env_b > 0 else hw)
+        budget = max(1, budget)
+        min_8t = max(1, _as_int(eng.get("auto_8t_min_threads"), 8))
+        sf_4t = max(1, _as_int(eng.get("auto_sf_4t_threads"), 4))
+        sf_8t = max(1, _as_int(eng.get("auto_sf_8t_threads"), 8))
+        mpv = max(1, _as_int(eng.get("auto_sf_multipv"), 1))
+        if budget >= min_8t:
+            sf_threads = sf_8t
+        else:
+            sf_threads = min(sf_4t, budget)
+        expected = (
+            f"auto_thread_profile budget={budget} branch=sf_only "
+            f"sf_threads={sf_threads} mpv={mpv} tri=off mode=hybrid"
+        )
+        return {
+            "auto_thread_profile": True,
+            "thread_budget": cli_b,
+            "thread_budget_resolved": budget,
+            "auto_branch_expected": "sf_only",
+            "auto_runtime_summary_expected": expected,
+        }
+
     if args.matchup == "maxxen_vs_sf":
         cfg_a = out_dir / "maxxen_a.toml"
         make_config(cfg_a, f"bench/results/{args.name}/stage_a", **mk_kwargs(f"bench/results/{args.name}/stage_a"))
@@ -919,7 +971,7 @@ def main() -> int:
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
             f"stderr={out_dir / 'maxxen_stderr.log'}",
-            "arg=--config", f"arg={cfg_a}",
+            *maxxen_config_args(cfg_a),
             "-engine", f"cmd={opp_exe}", f"dir={opp_exe.parent}", f"name={opp_display}",
             f"stderr={out_dir / 'sf_stderr.log'}",
             *opp_sf_option_args(),
@@ -932,7 +984,7 @@ def main() -> int:
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
             f"stderr={out_dir / 'maxxen_stderr.log'}",
-            "arg=--config", f"arg={cfg_a}",
+            *maxxen_config_args(cfg_a),
             "-engine", f"cmd={opp_exe}", f"dir={opp_exe.parent}", f"name={opp_display}",
             f"stderr={out_dir / opp_stderr_name}",
             *opp_sf_option_args(),
@@ -960,7 +1012,7 @@ def main() -> int:
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=Maxxen",
             f"stderr={out_dir / 'maxxen_stderr.log'}",
-            "arg=--config", f"arg={cfg_a}",
+            *maxxen_config_args(cfg_a),
             *eng_b,
         ]
     elif args.matchup == "ablation_ranker":
@@ -972,10 +1024,10 @@ def main() -> int:
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenRanker",
             f"stderr={out_dir / 'maxxen_ranker_stderr.log'}",
-            "arg=--config", f"arg={cfg_a}",
+            *maxxen_config_args(cfg_a),
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenNoRanker",
             f"stderr={out_dir / 'maxxen_noranker_stderr.log'}",
-            "arg=--config", f"arg={cfg_b}",
+            *maxxen_config_args(cfg_b),
         ]
     elif args.matchup == "sf_vs_lc0":
         cmd += [
@@ -1004,7 +1056,7 @@ def main() -> int:
         cmd += [
             "-engine", f"cmd={maxxen_exe}", f"dir={maxxen_exe.parent}", "name=MaxxenSF",
             f"stderr={out_dir / 'maxxen_sf_stderr.log'}",
-            "arg=--config", f"arg={cfg_a}",
+            *maxxen_config_args(cfg_a),
             "-engine", f"cmd={sf_exe}", f"dir={sf_exe.parent}", "name=Stockfish19",
             f"stderr={out_dir / 'sf_stderr.log'}",
             *opp_sf_option_args(),
@@ -1095,6 +1147,7 @@ def main() -> int:
             "book": str(args.book),
             "book_used": str(effective_book),
             "book_slice": book_slice_meta,
+            **auto_profile_meta(eff_cfg_summaries),
             "effective_configs": eff_cfg_summaries,
         }, indent=2), flush=True)
         return 0
@@ -1262,6 +1315,7 @@ def main() -> int:
             "opp_lc0_minibatch": opp_lc0_minibatch,
             "opp_lc0_multipv": opp_lc0_option_multipv,
             "opp_lc0_options": opp_lc0_opts,
+            **auto_profile_meta(eff_cfg_summaries),
             "effective_configs": eff_cfg_summaries,
         },
     }

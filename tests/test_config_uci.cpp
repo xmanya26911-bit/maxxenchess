@@ -224,6 +224,10 @@ int main(int argc, char** argv) {
         check(cfg.fusion.triMissingPenalty == -1.0 && cfg.fusion.triAgreementBonus == 0.01 &&
                   !cfg.fusion.triRankerCompat && !cfg.fusion.useTriWdl,
               "maxxen.toml triumvirate option defaults");
+        check(!cfg.autoThreadProfile && cfg.auto8tMinThreads == 8 &&
+                  cfg.autoSf4tThreads == 4 && cfg.autoSf8tThreads == 8 &&
+                  cfg.autoSfMultipv == 1,
+              "maxxen.toml auto thread profile defaults");
     }
 
     // 2) GPU M6 profile also keeps Lc0 MoveOverheadMs/SyzygyPath unset unless opted in.
@@ -343,6 +347,171 @@ int main(int argc, char** argv) {
               "maxxen_triumvirate.toml ranker off");
         check(!cfg.fusion.logAll && cfg.fusion.logDisagreements,
               "maxxen_triumvirate.toml data logging flags");
+    }
+
+    // 2e) M8 Option B automatic SF-only thread-budget profile config/maxxen_auto.toml:
+    //     SF dev path, auto_thread_profile=true + SF-only auto keys,
+    //     SF 4T/512 MPV1 MO30, tri disabled, hybrid mode, lc0/ranker off,
+    //     5-piece Syzygy, M7 SF-only weights.
+    {
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig((root / "config" / "maxxen_auto.toml").string(), home, found, err);
+        check(found && err.empty(), "load config/maxxen_auto.toml");
+        check(cfg.autoThreadProfile, "maxxen_auto.toml auto_thread_profile true");
+        check(cfg.auto8tMinThreads == 8 && cfg.autoSf4tThreads == 4 &&
+                  cfg.autoSf8tThreads == 8 && cfg.autoSfMultipv == 1,
+              "maxxen_auto.toml auto SF-only key values");
+        check(cfg.fusion.mode == "hybrid", "maxxen_auto.toml base fusion mode hybrid");
+        check(cfg.stockfish.enabled && !cfg.triumviratus.enabled && !cfg.lc0.enabled,
+              "maxxen_auto.toml engine enables (SF on, tri/lc0 off)");
+        check(endsWith(genericPath(cfg.stockfish.path), "engines/stockfish-dev/stockfish.exe"),
+              "maxxen_auto.toml stockfish path");
+        check(endsWith(genericPath(cfg.triumviratus.path), "engines/triumviratus/Triumviratus_9.0_windows_universal.exe"),
+              "maxxen_auto.toml optional triumviratus path");
+        check(cfg.stockfish.threads == 4 && cfg.stockfish.hash_mb == 512 &&
+                  cfg.stockfish.multipv == 1 && cfg.stockfish.move_overhead_ms == 30,
+              "maxxen_auto.toml stockfish 4T/512 MPV1 MO30");
+        check(cfg.stockfish.syzygy_probe_depth == 1 && cfg.stockfish.syzygy_50move_rule == 1,
+              "maxxen_auto.toml SF syzygy probe depth/50move rule");
+        check(endsWith(genericPath(cfg.syzygy_dir), "bench/syzygy") && cfg.syzygy_pieces == 5 &&
+                  endsWith(genericPath(cfg.stockfish.syzygy_dir), "bench/syzygy") &&
+                  cfg.stockfish.syzygy_pieces == 5,
+              "maxxen_auto.toml syzygy 5-piece");
+        check(!cfg.fusion.rankerEnabled && cfg.fusion.rankerWeight == 0.0,
+              "maxxen_auto.toml ranker off");
+        check(cfg.fusion.wSfOpening == 0.55 && cfg.fusion.wLc0Opening == 0.45 &&
+                  cfg.fusion.wSfMiddlegame == 0.70 && cfg.fusion.wLc0Middlegame == 0.30 &&
+                  cfg.fusion.wSfTactical == 0.85 && cfg.fusion.wLc0Tactical == 0.15 &&
+                  cfg.fusion.wSfEndgame == 0.80 && cfg.fusion.wLc0Endgame == 0.20,
+              "maxxen_auto.toml M7 SF-only fusion weights");
+        check(cfg.fusion.wTriOpening == 0.50 && cfg.fusion.wTriMiddlegame == 0.50 &&
+                  cfg.fusion.wTriTactical == 0.35 && cfg.fusion.wTriEndgame == 0.45 &&
+                  cfg.fusion.triMissingPenalty == -1.0 && cfg.fusion.triAgreementBonus == 0.01 &&
+                  !cfg.fusion.triRankerCompat && !cfg.fusion.useTriWdl,
+              "maxxen_auto.toml optional triumvirate defaults");
+    }
+
+    // 2f) Automatic thread-budget helper: resolveThreadBudget + applyAutoThreadProfile
+    //     (Option B SF-latest-only policy for all budgets).
+    {
+        check(resolveThreadBudget(8, "4", 12) == 8, "budget: CLI wins over env/hw");
+        check(resolveThreadBudget(0, "4", 12) == 4, "budget: env wins over hw");
+        check(resolveThreadBudget(0, "", 12) == 12, "budget: hw fallback");
+        check(resolveThreadBudget(0, "abc", 12) == 12, "budget: invalid env falls back hw");
+        check(resolveThreadBudget(0, "0", 12) == 12, "budget: zero env falls back hw");
+        check(resolveThreadBudget(0, "-3", 12) == 12, "budget: negative env falls back hw");
+        check(resolveThreadBudget(0, " 6 ", 12) == 6, "budget: trimmed env parsed");
+        check(resolveThreadBudget(0, "", 0) == 1, "budget: hw 0 clamps to 1");
+        check(resolveThreadBudget(-5, "bad", -1) == 1, "budget: all invalid clamps to 1");
+
+        const std::string autoPath = (root / "config" / "maxxen_auto.toml").string();
+        auto loadAuto = [&]() {
+            bool found = false;
+            std::string err;
+            Config c = loadConfig(autoPath, home, found, err);
+            check(found && err.empty(), "reload maxxen_auto.toml");
+            return c;
+        };
+
+        // 4T branch -> SF-only 4T MPV1, tri/lc0/ranker off, hybrid mode.
+        {
+            Config c = loadAuto();
+            c.lc0.enabled = true;           // ensure auto forces SF-only
+            c.fusion.rankerEnabled = true;
+            c.triumviratus.enabled = true;
+            c.fusion.mode = "triumvirate";
+            std::string sum;
+            check(applyAutoThreadProfile(c, 4, sum), "apply auto 4T returns true");
+            check(sum == "auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid",
+                  "auto 4T summary wrong: " + sum);
+            check(!c.triumviratus.enabled, "auto 4T disables tri");
+            check(c.fusion.mode == "hybrid", "auto 4T sets hybrid mode");
+            check(!c.lc0.enabled && !c.fusion.rankerEnabled, "auto 4T disables lc0/ranker");
+            check(c.stockfish.threads == 4 && c.stockfish.multipv == 1, "auto 4T SF 4T MPV1");
+        }
+        // 8T branch -> SF-only 8T MPV1, tri/lc0/ranker off, hybrid mode.
+        {
+            Config c = loadAuto();
+            c.lc0.enabled = true;
+            c.fusion.rankerEnabled = true;
+            c.triumviratus.enabled = true;
+            c.fusion.mode = "triumvirate";
+            std::string sum;
+            check(applyAutoThreadProfile(c, 8, sum), "apply auto 8T returns true");
+            check(sum == "auto_thread_profile budget=8 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid",
+                  "auto 8T summary wrong: " + sum);
+            check(!c.triumviratus.enabled && c.fusion.mode == "hybrid", "auto 8T keeps SF-only hybrid");
+            check(!c.lc0.enabled && !c.fusion.rankerEnabled, "auto 8T disables lc0/ranker");
+            check(c.stockfish.threads == 8 && c.stockfish.multipv == 1, "auto 8T SF 8T MPV1");
+        }
+        // Threshold edges / min(auto_sf_4t_threads, budget).
+        {
+            Config c12 = loadAuto();
+            std::string s;
+            check(applyAutoThreadProfile(c12, 12, s) && c12.fusion.mode == "hybrid" &&
+                      !c12.triumviratus.enabled && c12.stockfish.threads == 8 &&
+                      c12.stockfish.multipv == 1 &&
+                      s == "auto_thread_profile budget=12 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid",
+                  "auto 12T >= 8 uses SF 8T MPV1 sf_only");
+            Config c7 = loadAuto();
+            check(applyAutoThreadProfile(c7, 7, s) && c7.fusion.mode == "hybrid" && !c7.triumviratus.enabled &&
+                      c7.stockfish.threads == 4 && c7.stockfish.multipv == 1,
+                  "auto 7T < 8 uses sf_only with min(4,7)=4");
+            Config c2 = loadAuto();
+            check(applyAutoThreadProfile(c2, 2, s) && c2.stockfish.threads == 2 && c2.stockfish.multipv == 1 &&
+                      s == "auto_thread_profile budget=2 branch=sf_only sf_threads=2 mpv=1 tri=off mode=hybrid",
+                  "auto 2T sf_only uses min(4,2)=2");
+            Config c0 = loadAuto();
+            check(applyAutoThreadProfile(c0, 0, s) && c0.stockfish.threads == 1 && c0.stockfish.multipv == 1 &&
+                      std::string(s).find("budget=1 ") != std::string::npos,
+                  "auto budget 0 clamps to 1");
+        }
+        // Custom auto keys honored.
+        {
+            Config c = loadAuto();
+            c.auto8tMinThreads = 10;
+            c.autoSf4tThreads = 3;
+            c.autoSf8tThreads = 6;
+            c.autoSfMultipv = 2;
+            std::string s;
+            check(applyAutoThreadProfile(c, 6, s), "custom auto 6T applied");
+            check(s == "auto_thread_profile budget=6 branch=sf_only sf_threads=3 mpv=2 tri=off mode=hybrid",
+                  "custom auto 6T summary wrong: " + s);
+            check(c.stockfish.threads == 3 && c.stockfish.multipv == 2 &&
+                      !c.triumviratus.enabled && c.fusion.mode == "hybrid",
+                  "custom auto threads/mpv applied");
+            Config c10 = loadAuto();
+            c10.auto8tMinThreads = 10;
+            c10.autoSf4tThreads = 3;
+            c10.autoSf8tThreads = 6;
+            c10.autoSfMultipv = 2;
+            check(applyAutoThreadProfile(c10, 10, s) &&
+                      s == "auto_thread_profile budget=10 branch=sf_only sf_threads=6 mpv=2 tri=off mode=hybrid" &&
+                      c10.stockfish.threads == 6 && c10.stockfish.multipv == 2,
+                  "custom auto 10T uses auto_sf_8t_threads=6");
+            Config c4 = loadAuto();
+            c4.auto8tMinThreads = 10;
+            c4.autoSf4tThreads = 3;
+            c4.autoSf8tThreads = 6;
+            c4.autoSfMultipv = 2;
+            check(applyAutoThreadProfile(c4, 4, s) && c4.stockfish.threads == 3 && c4.stockfish.multipv == 2 &&
+                      s == "auto_thread_profile budget=4 branch=sf_only sf_threads=3 mpv=2 tri=off mode=hybrid",
+                  "custom auto 4T sf_only uses min(3,4)=3");
+        }
+        // Non-auto config untouched.
+        {
+            bool found = false;
+            std::string err;
+            Config c = loadConfig((root / "config" / "maxxen.toml").string(), home, found, err);
+            check(found && err.empty(), "load maxxen.toml for non-auto test");
+            const std::string before = c.fusion.mode;
+            std::string s = "sentinel";
+            check(!applyAutoThreadProfile(c, 8, s), "non-auto apply returns false");
+            check(s.empty(), "non-auto summary cleared");
+            check(c.fusion.mode == before && !c.triumviratus.enabled && c.stockfish.threads == 4,
+                  "non-auto config unchanged");
+        }
     }
 
     const std::filesystem::path tmpDir =

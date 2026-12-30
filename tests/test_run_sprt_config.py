@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -19,9 +20,13 @@ def check(cond: bool, msg: str) -> None:
         raise AssertionError(msg)
 
 
-def dry_run(args: list[str]) -> dict:
+def dry_run(args: list[str], env_extra: dict[str, str] | None = None) -> dict:
+    env = None
+    if env_extra:
+        env = os.environ.copy()
+        env.update(env_extra)
     cmd = [sys.executable, str(ROOT / "scripts" / "run_sprt.py"), *args, "--dry-run"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=str(ROOT))
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=str(ROOT), env=env)
     if r.returncode != 0:
         raise AssertionError(f"dry-run failed rc={r.returncode}: {r.stderr[-800:]}\n{r.stdout[-400:]}")
     data = json.loads(r.stdout)
@@ -504,6 +509,165 @@ def main() -> int:
               "opp EvalFile option set from --opp-file")
         check(any("option.EvalFile=" in str(x) for x in dr["cmd"]), "cmd has option.EvalFile")
         check(any("option.MultiPV=1" in str(x) for x in dr["cmd"]), "cmd has generic MultiPV=1")
+
+        # 4J) M8 Option B automatic SF-only thread-budget profile: --thread-budget N
+        #     appends CLI arg, dry-run predicts the SF-only branch/threads, and
+        #     run_sprt preserves maxxen_auto.toml's SF-only base values.
+        auto_cfg = ROOT / "config" / "maxxen_auto.toml"
+        name_s = "_test_m8_auto_4t"
+        created.append(ROOT / "bench" / "results" / name_s)
+        da4 = dry_run([
+            "--name", name_s, "--matchup", "maxxen_vs_sf", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(auto_cfg),
+            "--internal-sf-exe", str(dev_win),
+            "--internal-tri-exe", str(tri_win),
+            "--sf-exe", str(dev_win), "--opp-name", "StockfishDev",
+            "--thread-budget", "4",
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512", "--opp-sf-option", "MultiPV=1",
+            "--syzygy-dir", "", "--opp-syzygy-dir", "",
+        ])
+        eff_a4 = da4["effective_configs"]["maxxen_a.toml"]
+        check(da4["thread_budget"] == 4, "auto 4T dry_run thread_budget=4")
+        check(da4["thread_budget_resolved"] == 4, "auto 4T resolved budget=4")
+        check(da4["auto_thread_profile"] is True, "auto 4T auto_thread_profile=true")
+        check(da4["auto_branch_expected"] == "sf_only", "auto 4T predicted sf_only branch")
+        check(da4["auto_runtime_summary_expected"] ==
+              "auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid",
+              "auto 4T runtime summary expected")
+        cmd_a4 = [str(x) for x in da4["cmd"]]
+        check("arg=--thread-budget" in cmd_a4 and
+              cmd_a4[cmd_a4.index("arg=--thread-budget") + 1] == "arg=4",
+              "auto 4T cmd passes --thread-budget 4")
+        check(eff_a4["engine"]["auto_thread_profile"] == "true", "auto cfg summary auto_thread_profile")
+        check(eff_a4["engine"]["auto_8t_min_threads"] == "8", "auto cfg summary auto_8t_min_threads")
+        check(eff_a4["engine"]["auto_sf_4t_threads"] == "4", "auto cfg summary auto_sf_4t_threads")
+        check(eff_a4["engine"]["auto_sf_8t_threads"] == "8", "auto cfg summary auto_sf_8t_threads")
+        check(eff_a4["engine"]["auto_sf_multipv"] == "1", "auto cfg summary auto_sf_multipv")
+        # run_sprt must not clobber maxxen_auto.toml's SF-only base values.
+        check(eff_a4["fusion"]["mode"] == '"hybrid"', "auto cfg fusion mode hybrid preserved")
+        check(eff_a4["engines.stockfish"]["threads"] == "4" and
+              eff_a4["engines.stockfish"]["hash_mb"] == "512" and
+              eff_a4["engines.stockfish"]["multipv"] == "1",
+              "auto cfg SF 4T/512 MPV1 preserved")
+        check(eff_a4["engines.triumviratus"]["enabled"] == "false",
+              "auto cfg triumviratus stays disabled")
+        check(eff_a4["engines.lc0"]["enabled"] == "false" and eff_a4["ranker"]["enabled"] == "false",
+              "auto cfg lc0/ranker off")
+        check(eff_a4["fusion"]["syzygy_dir"] == '""', "auto cfg syzygy off via CLI")
+
+        name_t = "_test_m8_auto_8t"
+        created.append(ROOT / "bench" / "results" / name_t)
+        da8 = dry_run([
+            "--name", name_t, "--matchup", "maxxen_vs_tri", "--games", "8", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(auto_cfg),
+            "--internal-sf-exe", str(dev_win),
+            "--internal-tri-exe", str(tri_win),
+            "--opp-exe", str(tri_win), "--opp-name", "Triumviratus9",
+            "--thread-budget", "8",
+            "--opp-sf-threads", "4", "--opp-sf-hash", "512", "--opp-sf-option", "MultiPV=1",
+            "--syzygy-dir", "", "--opp-syzygy-dir", "",
+        ])
+        check(da8["thread_budget"] == 8 and da8["thread_budget_resolved"] == 8, "auto 8T budget=8")
+        check(da8["auto_thread_profile"] is True, "auto 8T auto_thread_profile=true")
+        check(da8["auto_branch_expected"] == "sf_only", "auto 8T predicted sf_only branch")
+        check(da8["auto_runtime_summary_expected"] ==
+              "auto_thread_profile budget=8 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid",
+              "auto 8T runtime summary expected")
+        cmd_a8 = [str(x) for x in da8["cmd"]]
+        check("arg=--thread-budget" in cmd_a8 and
+              cmd_a8[cmd_a8.index("arg=--thread-budget") + 1] == "arg=8",
+              "auto 8T cmd passes --thread-budget 8")
+        eff_a8 = da8["effective_configs"]["maxxen_a.toml"]
+        check(eff_a8["fusion"]["mode"] == '"hybrid"' and
+              eff_a8["engines.triumviratus"]["enabled"] == "false",
+              "auto 8T base config keeps hybrid mode tri off (runtime picks SF 8T)")
+
+        name_t12 = "_test_m8_auto_12t"
+        created.append(ROOT / "bench" / "results" / name_t12)
+        da12 = dry_run([
+            "--name", name_t12, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(auto_cfg),
+            "--thread-budget", "12",
+        ])
+        check(da12["auto_branch_expected"] == "sf_only", "auto 12T predicted sf_only branch")
+        check(da12["auto_runtime_summary_expected"] ==
+              "auto_thread_profile budget=12 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid",
+              "auto 12T runtime summary uses auto_sf_8t_threads=8")
+
+        name_u = "_test_m8_auto_2t"
+        created.append(ROOT / "bench" / "results" / name_u)
+        da2 = dry_run([
+            "--name", name_u, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(auto_cfg),
+            "--thread-budget", "2",
+        ])
+        check(da2["auto_branch_expected"] == "sf_only", "auto 2T predicted sf_only")
+        check(da2["auto_runtime_summary_expected"] ==
+              "auto_thread_profile budget=2 branch=sf_only sf_threads=2 mpv=1 tri=off mode=hybrid",
+              "auto 2T runtime summary uses min(4,2)=2")
+
+        # CLI --thread-budget wins over env MAXXEN_THREAD_BUDGET; env is used when no CLI.
+        name_te = "_test_m8_auto_cli_over_env"
+        created.append(ROOT / "bench" / "results" / name_te)
+        da_env = dry_run([
+            "--name", name_te, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(auto_cfg),
+            "--thread-budget", "8",
+        ], env_extra={"MAXXEN_THREAD_BUDGET": "2"})
+        check(da_env["thread_budget"] == 8 and da_env["thread_budget_resolved"] == 8,
+              "auto CLI budget 8 wins over env 2")
+        check(da_env["auto_runtime_summary_expected"] ==
+              "auto_thread_profile budget=8 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid",
+              "auto CLI over env summary")
+        name_te2 = "_test_m8_auto_env_only"
+        created.append(ROOT / "bench" / "results" / name_te2)
+        da_env2 = dry_run([
+            "--name", name_te2, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(auto_cfg),
+        ], env_extra={"MAXXEN_THREAD_BUDGET": "4"})
+        check(da_env2["thread_budget"] is None and da_env2["thread_budget_resolved"] == 4,
+              "auto env MAXXEN_THREAD_BUDGET=4 resolved when no CLI")
+        check(da_env2["auto_runtime_summary_expected"] ==
+              "auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid",
+              "auto env-only summary")
+        check("arg=--thread-budget" not in [str(x) for x in da_env2["cmd"]],
+              "auto env-only cmd has no --thread-budget arg")
+
+        # Non-auto config: no auto metadata / no --thread-budget arg unless passed.
+        name_v = "_test_m8_nonauto_nobudget"
+        created.append(ROOT / "bench" / "results" / name_v)
+        dv = dry_run([
+            "--name", name_v, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_sf_dev.toml"),
+            "--internal-sf-exe", str(dev_win),
+        ])
+        check(dv["auto_thread_profile"] is False, "non-auto dry_run auto_thread_profile=false")
+        check(dv["thread_budget"] is None, "non-auto dry_run thread_budget None")
+        check(dv["auto_branch_expected"] is None and dv["auto_runtime_summary_expected"] is None,
+              "non-auto dry_run no predicted branch")
+        check("arg=--thread-budget" not in [str(x) for x in dv["cmd"]],
+              "non-auto cmd has no --thread-budget without flag")
+        name_w = "_test_m8_nonauto_budget"
+        created.append(ROOT / "bench" / "results" / name_w)
+        dw = dry_run([
+            "--name", name_w, "--matchup", "maxxen_vs_sf", "--games", "2", "--st", "1.0",
+            "--book", str(rs.UHO200_BOOK),
+            "--base-config", str(ROOT / "config" / "maxxen_sf_dev.toml"),
+            "--internal-sf-exe", str(dev_win),
+            "--thread-budget", "4",
+        ])
+        check(dw["thread_budget"] == 4, "non-auto with flag records thread_budget")
+        check(dw["auto_thread_profile"] is False and dw["auto_branch_expected"] is None,
+              "non-auto with flag still no auto branch")
+        check("arg=--thread-budget" in [str(x) for x in dw["cmd"]],
+              "non-auto with flag still passes --thread-budget arg")
     finally:
         for p in created:
             shutil.rmtree(p, ignore_errors=True)

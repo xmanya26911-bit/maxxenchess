@@ -123,6 +123,11 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.primary = "stockfish";
     cfg.move_overhead_ms = 30;
     cfg.log_level = "error";
+    cfg.autoThreadProfile = false;
+    cfg.auto8tMinThreads = 8;
+    cfg.autoSf4tThreads = 4;
+    cfg.autoSf8tThreads = 8;
+    cfg.autoSfMultipv = 1;
 
     cfg.stockfish.name = "stockfish";
     cfg.stockfish.enabled = true;
@@ -220,6 +225,11 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     kv["engine.primary"] = cfg.primary;
     kv["engine.move_overhead_ms"] = static_cast<long long>(cfg.move_overhead_ms);
     kv["engine.log_level"] = cfg.log_level;
+    kv["engine.auto_thread_profile"] = cfg.autoThreadProfile;
+    kv["engine.auto_8t_min_threads"] = static_cast<long long>(cfg.auto8tMinThreads);
+    kv["engine.auto_sf_4t_threads"] = static_cast<long long>(cfg.autoSf4tThreads);
+    kv["engine.auto_sf_8t_threads"] = static_cast<long long>(cfg.autoSf8tThreads);
+    kv["engine.auto_sf_multipv"] = static_cast<long long>(cfg.autoSfMultipv);
 
     kv["engines.stockfish.enabled"] = cfg.stockfish.enabled;
     kv["engines.stockfish.path"] = std::filesystem::path(cfg.stockfish.path).generic_string();
@@ -388,6 +398,11 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     getString("engine.primary", cfg.primary);
     getInt("engine.move_overhead_ms", cfg.move_overhead_ms);
     getString("engine.log_level", cfg.log_level);
+    getBool("engine.auto_thread_profile", cfg.autoThreadProfile);
+    getInt("engine.auto_8t_min_threads", cfg.auto8tMinThreads);
+    getInt("engine.auto_sf_4t_threads", cfg.autoSf4tThreads);
+    getInt("engine.auto_sf_8t_threads", cfg.autoSf8tThreads);
+    getInt("engine.auto_sf_multipv", cfg.autoSfMultipv);
 
     // Stockfish
     getBool("engines.stockfish.enabled", cfg.stockfish.enabled);
@@ -535,6 +550,63 @@ Config loadConfig(const std::string& configPath, const std::string& home, bool& 
     cfg.lc0.name = "lc0";
     cfg.triumviratus.name = "triumviratus";
     return cfg;
+}
+
+namespace {
+
+int parsePositiveIntStrict(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    if (b <= a) return 0;
+    std::string tok = s.substr(a, b - a);
+    try {
+        size_t pos = 0;
+        long long v = std::stoll(tok, &pos);
+        if (pos != tok.size() || v <= 0) return 0;
+        if (v > 1000000) return 1000000;
+        return static_cast<int>(v);
+    } catch (...) {
+        return 0;
+    }
+}
+
+}  // namespace
+
+int resolveThreadBudget(int cliBudget, const std::string& envValue, int hardwareThreads) {
+    if (cliBudget > 0) return cliBudget;
+    const int envBudget = parsePositiveIntStrict(envValue);
+    if (envBudget > 0) return envBudget;
+    if (hardwareThreads > 0) return hardwareThreads;
+    return 1;
+}
+
+bool applyAutoThreadProfile(Config& cfg, int budget, std::string& summary) {
+    summary.clear();
+    if (!cfg.autoThreadProfile) return false;
+    const int b = std::max(1, budget);
+    const int min8 = std::max(1, cfg.auto8tMinThreads);
+    const int sf4t = std::max(1, cfg.autoSf4tThreads);
+    const int sf8t = std::max(1, cfg.autoSf8tThreads);
+    const int mpv = std::max(1, cfg.autoSfMultipv);
+    cfg.triumviratus.enabled = false;
+    cfg.lc0.enabled = false;
+    cfg.fusion.rankerEnabled = false;
+    cfg.fusion.mode = "hybrid";
+    if (b >= min8) {
+        cfg.stockfish.threads = sf8t;
+    } else {
+        cfg.stockfish.threads = std::min(sf4t, b);
+    }
+    cfg.stockfish.multipv = mpv;
+    std::ostringstream oss;
+    oss << "auto_thread_profile budget=" << b
+        << " branch=sf_only sf_threads=" << cfg.stockfish.threads
+        << " mpv=" << cfg.stockfish.multipv
+        << " tri=off mode=hybrid";
+    summary = oss.str();
+    return true;
 }
 
 }  // namespace maxxen

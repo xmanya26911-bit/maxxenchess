@@ -1,6 +1,6 @@
-# M8 Report — Triumviratus 9.0 Integration, `triumvirate` Fusion Mode & Local Verification
+# M8 Report — Triumviratus 9.0 Integration, `triumvirate` Fusion Mode, Option B SF-Only Auto Profile & Local Verification
 
-**Status:** M8 C++/tooling integration implemented, tested and locally smoke-verified on top of the M7 release commit `7c18bb36c27313eb8e4e7c9ae5f71275c5984435` (this commit stages the M8 files + M7 v16 k1 addendum docs). **No M8 strength/Elo claim is made** until fair Kaggle CPU-only SPRT reaches its pre-registered bounds (±2.944, elo0=0, elo1=10, alpha=beta=0.05). **Disclosure:** M8 arms combine official **Stockfish dev-20261229-8af363cd** and official **Triumviratus 9.0** (Tors3/Triumviratus v9.0, GPL-3.0); opponent arms are latest Stockfish dev-20261229 or Triumviratus 9.0. Stockfish dev is newer than Stockfish 19; comparisons must always label engines/versions/resources.
+**Status:** M8 C++/tooling integration implemented, tested and locally smoke-verified on top of the M7 release commit `7c18bb36c27313eb8e4e7c9ae5f71275c5984435`; M8 Triumviratus integration committed at `5bced61e53d0817a9519779b92f3e6fe90c779b2`. The **Option B automatic thread-budget profile (SF-latest-only base)** (`config/maxxen_auto.toml` + `--thread-budget`) replaces the earlier uncommitted auto-8T-Tri draft; Triumviratus remains optional (`config/maxxen_triumvirate.toml`, `fusion.mode="triumvirate"`) and is never enabled by auto. **No strength claim is made over latest Stockfish dev or Triumviratus 9.0**: the 8-game/arm M8 pilot was provisional negative/neutral for the 2T+2T split (a1 0W/4D/4L, a2 2W/2D/4L, a3 3W/4D/1L, a4 2W/5D/1L; all |LLR| < 2.944). The earlier M7 SF-only result vs Stockfish 19 remains **+63.88 Elo / CuteChess BayesElo LLR +3.3415** (352 g, equal 4T/512, 1 s/move UHO-200; different Stockfish versions, disclosed). **Disclosure:** M8 arms combine official **Stockfish dev-20261229-8af363cd** and official **Triumviratus 9.0** (Tors3/Triumviratus v9.0, GPL-3.0); opponent arms are latest Stockfish dev-20261229 or Triumviratus 9.0. Stockfish dev is newer than Stockfish 19; comparisons must always label engines/versions/resources.
 
 ---
 
@@ -91,18 +91,21 @@ New keys in `[fusion]` (defaults do not affect existing modes): `use_tri_wdl=fal
 
 ---
 
-## 5. Planned M8 Kaggle CPU-Only SPRT (Not Yet Complete)
+## 5. M8 CPU-Only Pilot Outcome & Honest Scope
 
-Pre-registered plan target (coordinator #519, @linux-sprt staging): `enable_gpu=false`, 4 vCPU Kaggle Xeon, equal 4T/512 MB resources, `st=1.0`, `timemargin=20000`, `concurrency=1`, UHO-200 fresh shuffle seed **20261230**, Syzygy **off both sides** in Kaggle kernels, SPRT bounds ±2.944 (`elo0=0, elo1=10, alpha=beta=0.05`).
+Pre-registered plan target (coordinator #519): `enable_gpu=false`, 4 vCPU Kaggle Xeon, equal 4T/512 MB resources, `st=1.0`, `timemargin=20000`, `concurrency=1`, UHO-200 fresh shuffle seed **20261230**, Syzygy **off both sides**, SPRT bounds ±2.944 (`elo0=0, elo1=10, alpha=beta=0.05`). Planned arms: a1 MAXXEN-Triumvirate (internal SF dev 2T/512 + Tri 9.0 2T/512) vs latest Stockfish dev 4T/512 MPV1; a2 same vs Triumviratus 9.0 4T/512 MPV1; a3 SF-dev-only baseline (internal SF dev 4T/512 MPV1, `config/maxxen_sf_dev.toml`) vs Triumviratus 9.0 4T/512 MPV1; a4 wrapper control (internal SF dev 4T/512 MPV1 vs opponent SF dev 4T/512 MPV1); optional direct SF dev vs Tri 9.0 context.
 
-1. **MAXXEN-Triumvirate vs latest Stockfish** (`maxxen_vs_sf`): internal SF dev 2T/512 + Tri 9.0 2T/512 vs opponent SF dev 4T/512 MPV1 (primary target).
-2. **MAXXEN-Triumvirate vs latest Triumviratus** (`maxxen_vs_tri`): same Maxxen profile vs opponent Tri 9.0 4T/512 MPV1 (primary target).
-3. **MAXXEN SF-only baseline vs latest Triumviratus** (`maxxen_vs_tri`, base `config/maxxen_sf_dev.toml`, internal SF dev 4T/512).
-4. **Wrapper control vs Stockfish dev** (`maxxen_vs_sf`, internal SF dev 4T/512 vs opponent SF dev 4T/512) to calibrate wrapper ~50%.
-5. Optional direct SF dev vs Tri 9.0 baseline context.
+**M8 pilot outcome (provisional, 8 games/arm — functional/pilot only, NOT an SPRT crossing):**
 
-- **Honest scope:** combining SF dev and Tri 9.0 is a distinct multi-engine profile; beating latest Stockfish dev or Triumviratus 9.0 at equal 4 vCPU is not guaranteed. Results will be reported with exact W/D/L, Elo/CI, pooled CuteChess BayesElo LLR and disclosure regardless of outcome. Preliminary local exploratory baseline (coordinator task-4750, partial 4 games after kill: SF dev 1W/3D/0L) is not a valid SPRT result and is not used as evidence.
-- Also pending: local paired policy sweeps (MPV1/2/3, weights, `use_tri_wdl`, missing penalty, agreement bonus, 2T+2T vs 4T+4T oversubscribed with disclosure) by @ranker-flywheel/@tuner; any profile winner will be promoted only after verified SPRT.
+| Arm | Matchup (Maxxen vs opponent) | W/D/L | Score | Elo est | CuteChess BayesElo LLR |
+|---|---|---|---:|---:|---:|
+| a1 | MAXXEN-Triumvirate 2T+2T MPV2 vs Stockfish dev 4T/512 MPV1 | 0/4/4 | 25.0% | -190.85 | -0.3247 |
+| a2 | MAXXEN-Triumvirate 2T+2T MPV2 vs Triumviratus 9.0 4T/512 MPV1 | 2/2/4 | 37.5% | -88.74 | -0.0849 |
+| a3 | SF-dev-only 4T/512 MPV1 vs Triumviratus 9.0 4T/512 MPV1 | 3/4/1 | 62.5% | +88.74 | +0.1080 |
+| a4 | Wrapper control SF dev 4T/512 MPV1 vs SF dev 4T/512 MPV1 | 2/5/1 | 56.25% | +43.66 | +0.0605 |
+
+- **Honest interpretation:** 8 games/arm is far below any SPRT sample; all LLRs are well inside `[-2.944, +2.944]`. The 2T+2T SF+Triumviratus split is **provisionally negative/neutral** (a1/a2), so **no strength claim is made over latest Stockfish dev or Triumviratus 9.0**, and no M8 promotion rests on it. Local paired slice0 exploratory 4-game runs (MPV2/MPV3/4T+4T `use_tri_wdl` variants) were equally inconclusive and are not evidence. The M7 SF-only result vs Stockfish 19 (`+63.88 Elo`, `LLR +3.3415`, 352 g equal 4T/512, 1 s/move UHO-200) compares a newer SF dev against Stockfish 19, not against latest SF dev or Triumviratus 9.0, and is disclosed as such.
+- **Decision (user-approved Option B):** the automatic thread-budget profile is **SF-latest-only**; Triumviratus code/config stays optional (`config/maxxen_triumvirate.toml`, `fusion.mode="triumvirate"`) and is never enabled by auto. No further Kaggle M8 SPRT runs were launched for Option B.
 
 ---
 
@@ -117,3 +120,61 @@ M7 release commit `7c18bb3` documented the interim 328 g SPRT crossing (+3.0441)
 - 44 slice starts s0..s172 = 176 distinct UHO openings, 0 FEN overlaps; spare s176..s196 unused (no v17). Disclosure unchanged: internal official SF dev-20261229-8af363cd vs opponent SF19, equal 4T/512 MPV1, no Syzygy, st=1 s/move on Kaggle 4 vCPU.
 
 See [M7 Report](M7_REPORT.md) for full tables.
+
+---
+
+## 7. Automatic Thread-Budget Profile (Option B: SF-Latest-Only Base)
+
+User-approved **Option B** (#589): the automatic thread-budget profile runs **Stockfish latest only** for every budget. Triumviratus support remains in the code/config (`config/maxxen_triumvirate.toml`, `fusion.mode="triumvirate"`, `--tri-enabled`) but is **never enabled by the auto profile**.
+
+### 7.1 Config & runtime resolution
+
+New `[engine]` keys (defaults preserve all existing configs):
+
+- `auto_thread_profile = false`
+- `auto_8t_min_threads = 8`
+- `auto_sf_4t_threads = 4`
+- `auto_sf_8t_threads = 8`
+- `auto_sf_multipv = 1`
+
+These replace the earlier uncommitted `auto_triumvirate_*` / `auto_tri_*` draft keys; no stale tri-auto fields remain (`config.hpp` fields `autoThreadProfile`, `auto8tMinThreads`, `autoSf4tThreads`, `autoSf8tThreads`, `autoSfMultipv`).
+
+Runtime budget resolution (`resolveThreadBudget`): CLI `--thread-budget N` (if >0) > env `MAXXEN_THREAD_BUDGET` (if valid >0) > `std::thread::hardware_concurrency()`; always >=1. Applied after config load (and on `ConfigFile` reload) before `EngineSupervisor` starts engines when `auto_thread_profile=true`:
+
+- **budget < `auto_8t_min_threads` (default 8; e.g. 4, 2):** `engines.triumviratus.enabled=false`, `engines.lc0.enabled=false`, `fusion.rankerEnabled=false`, `fusion.mode="hybrid"` (SF-only hybrid as M7), `stockfish.threads = min(auto_sf_4t_threads, max(1, budget))` (4 -> 4T, 2 -> 2T, 0 -> 1T), `stockfish.multipv = auto_sf_multipv` (1).
+  - stderr log: `[maxxen] auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid` (budget 2: `... budget=2 branch=sf_only sf_threads=2 mpv=1 tri=off mode=hybrid`).
+- **budget >= `auto_8t_min_threads` (e.g. 8, 12):** `engines.triumviratus.enabled=false`, `engines.lc0.enabled=false`, `fusion.rankerEnabled=false`, `fusion.mode="hybrid"`, `stockfish.threads = auto_sf_8t_threads` (8), `stockfish.multipv = auto_sf_multipv` (1).
+  - stderr log: `[maxxen] auto_thread_profile budget=8 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid` (budget 12: `... budget=12 ... sf_threads=8 ...`).
+
+Helper functions exposed in `include/maxxen/config.hpp` / `src/config.cpp`: `resolveThreadBudget(int cliBudget, const std::string& envValue, int hardwareThreads)` and `applyAutoThreadProfile(Config& cfg, int budget, std::string& summary)`. `src/main.cpp` parses `--thread-budget N` / `--thread-budget=N`, resolves env/hardware fallback, applies the profile, and logs the selection on stderr.
+
+### 7.2 `config/maxxen_auto.toml`
+
+SF dev-20261229 binary (`engines/stockfish-dev/stockfish.exe`), `[engine]` auto keys above + `move_overhead_ms=30`, `[engines.stockfish]` 4T/512 MB/MPV1/MO30, `syzygy_probe_depth=1`, `syzygy_50move_rule=1`, `[engines.triumviratus] enabled=false` (disabled optional), `[engines.lc0] enabled=false`, `[fusion] mode="hybrid"`, 5-piece Syzygy default (`bench/syzygy`), M7 SF-only fusion weights (opening SF/Lc0 .55/.45, middlegame .70/.30, tactical .85/.15, endgame .80/.20; optional tri weight keys kept as unused defaults), `[ranker] enabled=false` weight 0.0, `data.log_disagreements=true`, `log_all=false`.
+
+### 7.3 `run_sprt.py` support
+
+- `--thread-budget N` CLI flag (validates N > 0): appends `arg=--thread-budget` / `arg=N` to every Maxxen CuteChess engine entry (absent -> cmd unchanged).
+- `SUMMARY_KEYS` includes `engine.auto_thread_profile`, `engine.auto_8t_min_threads`, `engine.auto_sf_4t_threads`, `engine.auto_sf_8t_threads`, `engine.auto_sf_multipv`; stale tri-auto keys removed.
+- Dry-run and `fair_match_meta` add `thread_budget`, `thread_budget_resolved`, `auto_thread_profile`, `auto_branch_expected` (always `sf_only` for auto configs), `auto_runtime_summary_expected` (`auto_thread_profile budget=<B> branch=sf_only sf_threads=<T> mpv=<M> tri=off mode=hybrid`, with `T = auto_sf_8t_threads` if budget >= `auto_8t_min_threads` else `min(auto_sf_4t_threads, budget)`).
+- With base `config/maxxen_auto.toml`, `run_sprt` preserves the SF-only base values (mode hybrid, SF dev 4T/512 MPV1, Triumviratus disabled, Lc0/ranker off); C++ resolves runtime threads from the budget. Existing non-auto configs keep byte-identical commands/flags when `--thread-budget` is omitted.
+- Kaggle auto-profile command shapes (seed 20261230, st=1.0, timemargin=20000, concurrency=1, syz off):
+  - **4T-A (auto 4T vs SF dev, equal 4T):** `--matchup maxxen_vs_sf --base-config config/maxxen_auto.toml --internal-sf-exe <sfdev_linux> --sf-exe <sfdev_linux> --opp-name StockfishDev --thread-budget 4 --opp-sf-threads 4 --opp-sf-hash 512 --opp-sf-option MultiPV=1 --syzygy-dir "" --opp-syzygy-dir ""` -> runtime SF dev 4T/512 MPV1 only (SF-only hybrid, tri/lc0/ranker off) vs SF dev 4T/512 MPV1.
+  - **4T-B (auto 4T vs Tri 9.0, equal 4T):** same with `--matchup maxxen_vs_tri --opp-exe <tri_linux> --opp-name Triumviratus9 --thread-budget 4` -> runtime SF dev 4T/512 MPV1 only vs Tri 9.0 4T/512 MPV1.
+  - **8T-A (auto 8T vs SF dev, resource-asymmetric 8T Maxxen vs 4T opponent):** same as 4T-A with `--thread-budget 8` -> runtime SF dev 8T/512 MPV1 only (tri/lc0/ranker off) vs SF dev 4T/512 MPV1.
+  - **8T-B (auto 8T vs Tri 9.0, resource-asymmetric 8T Maxxen vs 4T opponent):** same with `--matchup maxxen_vs_tri --opp-exe <tri_linux> --opp-name Triumviratus9 --thread-budget 8`.
+  - Kaggle 4 vCPU has `hardware_concurrency=4`, so even without `--thread-budget` auto resolves budget=4 -> SF 4T branch; passing explicit `--thread-budget 4`/`8` makes selection deterministic and auditable. The 8T branch is intentionally resource-asymmetric (8T Maxxen vs 4T opponent) and must always be labelled/disclosed separately from equal-resource 4T results. Explicit Triumvirate arms remain separately available via `--base-config config/maxxen_triumvirate.toml` and are not part of Option B auto.
+
+### 7.4 Verification (Option B, quiet CPU)
+
+- Build: `cmake --build build --parallel 4` -> rc=0, 0 warnings.
+- `build/maxxen_config_uci_tests.exe` -> `CONFIG_UCI_UNIT_TESTS_PASS checks=200` (adds `maxxen_auto.toml` SF-only base assertions, `resolveThreadBudget` CLI/env/hw/invalid cases, `applyAutoThreadProfile` 4T/8T/12T/7T/2T/0/custom-key/non-auto SF-only cases).
+- `build/maxxen_fusion_tests.exe` -> `FUSION_UNIT_TESTS_PASS`, `RANKER_UNIT_TESTS_PASS`, `SYZYGY_UNIT_TESTS_PASS`; `build/maxxen_supervisor_tests.exe` -> `SUPERVISOR_TRI_TESTS_PASS`.
+- `python tests/test_run_sprt_config.py` -> `RUN_SPRT_CONFIG_UNIT_TESTS_PASS` (adds auto 4T/8T/12T/2T dry-run metadata, CLI > env > hw resolution, exact expected summary strings, cmd `--thread-budget` args, SF-only base preservation, non-auto no-flag/no-budget unchanged); `python tests/test_run_sprt_llr.py` -> `RUN_SPRT_LLR_UNIT_TESTS_PASS`.
+- `python tests/test_m4_end_to_end.py --skip-match` -> PASS (parity 80 recs/443 cands `max_abs_diff=4.985e-12`, mismatches=0; live hybrid ranker + confidence fallback + 5-piece Syzygy PASS).
+- Live UCI smoke (`stage/opt/verify_m8_auto_local.py`, 6 cases) -> **`M8_AUTO_THREAD_PROFILE_SMOKE_PASS`**:
+  - `--thread-budget 4`: `rc=0`, `bestmove e2e4 ponder e7e5`, `FusionMode ... default hybrid`, telemetry `mode=hybrid ... src=stockfish disagree=0 ... w_sf=1.00 w_lc0=0.00 ranker=0 ... merged=1` (no `w_tri`), children Stockfish only (no Triumviratus/Lc0), stderr `[maxxen] auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid`.
+  - `--thread-budget 8`: `rc=0`, `bestmove e2e4 ponder c7c5`, default hybrid, telemetry `w_sf=1.00 w_lc0=0.00 ranker=0`, children Stockfish only, stderr `[maxxen] auto_thread_profile budget=8 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid`.
+  - `--thread-budget 2`: SF-only 2T (`sf_threads=2 mpv=1`), no Triumviratus/Lc0; `MAXXEN_THREAD_BUDGET=4` (no CLI): SF-only budget=4; env=4 + `--thread-budget=8`: CLI wins -> SF-only budget=8/sf_threads=8; no CLI/env on 12T host: `hardware_concurrency=12` -> `budget=12 branch=sf_only sf_threads=8 mpv=1 tri=off mode=hybrid`.
+- Optional 2-game CuteChess smoke (`_test_m8_optionb_smoke`, `--base-config config/maxxen_auto.toml --thread-budget 4`, opponent SF dev 4T/512 MPV1, st=0.05, timemargin=20000, dev_16 slice 0 seed 20261230, Syzygy off, 16.12 s): 2/2 games, 1W/1D/0L (functional only — not a strength result); `maxxen_stderr.log` contains exactly `[maxxen] auto_thread_profile budget=4 branch=sf_only sf_threads=4 mpv=1 tri=off mode=hybrid`; report confirms `auto_thread_profile=true`, `thread_budget=4`, `thread_budget_resolved=4`, `auto_branch_expected="sf_only"`, cmd passes `--thread-budget 4`, `engines.triumviratus.enabled="false"`, `fusion.mode="hybrid"`.
+- **Protected defaults unchanged:** `config/maxxen.toml` (`A4FEC30B...`), `config/maxxen_gpu.toml` (`52F9AF1A...`), `config/maxxen_sf.toml` (`1326E071...`), `config/maxxen_sf_dev.toml` (`1B622EA6...`), `config/baselines.lock` (`ACE8C5EE...`), `models/maxxen1.0.0.ranker` (`4C5E99A1...`), `models/maxxen1.0.0.deep_bt4.ranker` (`CED993D2...`). Engines and bench results are gitignored.

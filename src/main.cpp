@@ -112,6 +112,10 @@ public:
             std::string arg = argv[i];
             if (arg == "--config" && i + 1 < argc) {
                 configPath_ = argv[++i];
+            } else if (arg == "--thread-budget" && i + 1 < argc) {
+                threadBudget_ = parsePositiveBudget(argv[++i]);
+            } else if (arg.rfind("--thread-budget=", 0) == 0) {
+                threadBudget_ = parsePositiveBudget(arg.substr(std::string("--thread-budget=").size()));
             }
         }
         if (configPath_.empty()) {
@@ -123,6 +127,7 @@ public:
         std::string err;
         cfg_ = loadConfig(configPath_, home_, found, err);
         if (!found) logErr(err);
+        applyAutoThreadProfileIfEnabled();
 #ifdef _WIN32
         pid_ = static_cast<int>(_getpid());
 #else
@@ -169,6 +174,30 @@ public:
     }
 
 private:
+    static int parsePositiveBudget(const std::string& raw) {
+        try {
+            size_t pos = 0;
+            long long v = std::stoll(raw, &pos);
+            if (pos == raw.size() && v > 0 && v <= 1000000) {
+                return static_cast<int>(v);
+            }
+        } catch (...) {
+        }
+        return 0;
+    }
+
+    void applyAutoThreadProfileIfEnabled() {
+        if (!cfg_.autoThreadProfile) return;
+        const char* envRaw = std::getenv("MAXXEN_THREAD_BUDGET");
+        const std::string envVal = envRaw ? std::string(envRaw) : std::string();
+        const int hw = static_cast<int>(std::thread::hardware_concurrency());
+        const int budget = resolveThreadBudget(threadBudget_, envVal, hw);
+        std::string summary;
+        if (applyAutoThreadProfile(cfg_, budget, summary)) {
+            logErr(summary);
+        }
+    }
+
     void handleUci() {
         printLine("id name MAXXEN 1.0.0");
         printLine("id author MAXXEN");
@@ -195,6 +224,7 @@ private:
                 Config loaded = loadConfig(configPath_, home_, found, err);
                 if (!found) logErr(err);
                 cfg_ = std::move(loaded);
+                applyAutoThreadProfileIfEnabled();
             }
             sup_ = std::make_unique<EngineSupervisor>(cfg_, pid_);
         }
@@ -470,6 +500,7 @@ private:
     std::string positionCmd_ = "position startpos";
     bool sideWhite_ = true;
     int pid_ = 0;
+    int threadBudget_ = 0;  // CLI --thread-budget > 0 overrides env/hardware_concurrency
     int gameCounter_ = 1;
     int moveCounter_ = 0;
 };
