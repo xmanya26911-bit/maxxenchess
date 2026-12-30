@@ -247,6 +247,34 @@ int main(int argc, char** argv) {
               "maxxen_sf.toml ranker config");
     }
 
+    // 2c) SF-dev release config/maxxen_sf_dev.toml (M7 final SF-only profile):
+    //     dev Stockfish 4T/512MB MPV1 MO30, 5-piece Syzygy, ranker OFF, lc0 OFF.
+    {
+        bool found = false;
+        std::string err;
+        Config cfg = loadConfig((root / "config" / "maxxen_sf_dev.toml").string(), home, found, err);
+        check(found && err.empty(), "load config/maxxen_sf_dev.toml");
+        check(!cfg.lc0.enabled, "maxxen_sf_dev.toml lc0 disabled");
+        check(cfg.fusion.mode == "hybrid", "maxxen_sf_dev.toml hybrid fusion");
+        check(cfg.stockfish.enabled, "maxxen_sf_dev.toml stockfish enabled");
+        check(endsWith(genericPath(cfg.stockfish.path), "engines/stockfish-dev/stockfish.exe"),
+              "maxxen_sf_dev.toml stockfish-dev path");
+        check(cfg.stockfish.threads == 4 && cfg.stockfish.hash_mb == 512 &&
+                  cfg.stockfish.multipv == 1 && cfg.stockfish.move_overhead_ms == 30,
+              "maxxen_sf_dev.toml stockfish 4T/512MB MPV1 MO30");
+        check(cfg.stockfish.syzygy_probe_depth == 1 && cfg.stockfish.syzygy_50move_rule == 1,
+              "maxxen_sf_dev.toml SF syzygy probe depth/50move rule");
+        check(endsWith(genericPath(cfg.stockfish.syzygy_dir), "bench/syzygy") &&
+                  cfg.stockfish.syzygy_pieces == 5,
+              "maxxen_sf_dev.toml SF syzygy 5-piece bench/syzygy");
+        check(endsWith(genericPath(cfg.syzygy_dir), "bench/syzygy") && cfg.syzygy_pieces == 5,
+              "maxxen_sf_dev.toml fusion syzygy 5-piece bench/syzygy");
+        check(!cfg.fusion.rankerEnabled && cfg.fusion.rankerWeight == 0.0,
+              "maxxen_sf_dev.toml ranker disabled weight 0");
+        check(!cfg.fusion.logAll && cfg.fusion.logDisagreements,
+              "maxxen_sf_dev.toml data logging flags");
+    }
+
     const std::filesystem::path tmpDir =
         std::filesystem::temp_directory_path() /
         ("maxxen_cfg_uci_test_" +

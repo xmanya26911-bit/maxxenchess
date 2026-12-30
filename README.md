@@ -33,6 +33,24 @@ cmake --build D:\MAXXENCHESS\build
 python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <tier/path> --dataset-id <id> --tier <tier>
 ```
 
+## SF-Only Quick Start (M7)
+
+The final M7 SF-only profile runs internal official Stockfish `dev-20261229-8af363cd` (4T/512 MB, MultiPV=1, 5-piece Syzygy) through MAXXEN's fusion path with Lc0 disabled and the ranker off (`w_sf=1.00, w_lc0=0.00`), no GPU required.
+
+```powershell
+# 1) Download, SHA-256 verify, extract and UCI-check Stockfish dev into engines/stockfish-dev/
+python D:\MAXXENCHESS\scripts\fetch_stockfish_dev.py
+
+# 2) Build and run MAXXEN SF-only (UCI engine: build\maxxen-1.0.0.exe --config config\maxxen_sf_dev.toml)
+. D:\MAXXENCHESS\scripts\env.ps1
+cmake --build D:\MAXXENCHESS\build
+# Optional SF19-only baseline (internal SF19 + ranker + Syzygy):
+#   build\maxxen-1.0.0.exe --config config\maxxen_sf.toml
+```
+
+- Linux: `python3 scripts/fetch_stockfish_dev.py` installs `engines/stockfish-dev/stockfish` (chmod +x) after verifying the official `stockfish-linux-x86-64-universal.tar.gz` (SHA `0b2b3c7b...`); set `engines.stockfish.path = "engines/stockfish-dev/stockfish"` in `config/maxxen_sf_dev.toml` (or pass a host-edited copy).
+- The fetch script only writes under `engines/stockfish-dev/` and never modifies the pinned `engines/stockfish-19/` binary. `config/maxxen.toml` and `config/maxxen_gpu.toml` remain the protected M4/M6 hybrid profiles.
+
 ## Documentation
 
 - [MAXXEN 1.0.0 Master Engineering Plan](docs/MAXXEN_1.0.0_PLAN.md)
@@ -43,6 +61,7 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 - [M4 Level 3 Ranker, Feature v2 & Syzygy Report](docs/M4_REPORT.md)
 - [M5 Flywheel, Tuning, BT4 CUDA & SPRT Report](docs/M5_REPORT.md)
 - [M6 Deep BT4 CUDA Labeling, Deep-Ranker, GPU SPRT v4 & Profile B Release Report](docs/M6_REPORT.md)
+- [M7 SF-Only Pivot, SF dev-20261229 CPU SPRT & Final SF-Only Profile Report](docs/M7_REPORT.md)
 - [Baseline Lockfile](config/baselines.lock)
 - [GitHub Repository](https://github.com/xmanya26911-bit/maxxenchess)
 
@@ -62,6 +81,13 @@ python D:\MAXXENCHESS\scripts\lake_sync.py --src <local-file> --relative-dst <ti
 - **GPU SPRT v4 (Kaggle T4, st=1.0, UHO-200):** Maxxen hybrid with deep ranker + internal `minibatch_size=16` vs Lc0CUDA `cuda-fp16` 16 games: 6W/8D/2L (score 0.625, Elo est +88.74, SPRT LLR `0.226`); vs SF19 hybrid 8 games: 1W/5D/2L (LLR `-0.0795`); ranker ablation 4 games: 1W/3D/0L (LLR `0.0818`); internal minibatch probe: 16/auto = 207 visits/depth 6 vs 112 visits/depth 5 at 1 (+84.8%). **All LLRs inside `[-2.944, +2.944]` — inconclusive; no strength or parent-beating claim.**
 - **Data lake:** 170 SHA-256 verified manifests on `H:\MAXXENCHESS\manifests\` (34 pre-M5 + 2 docs + 76 M5 + 58 M6 including 7 Profile B release manifests, 16 GPU v4 `sprt-m6-*` manifests, round-2 shard/result/log, `ranker-m6-round2-report`, and `docs-m6-report`).
 - **Release tag:** `v1.0.0` points to commit `f05f845` (M6 deep-BT4 GPU profile, GPU SPRT v4, release locks & M6 report); round-2 validation is a post-tag docs addendum on `main`.
+
+## M7 Status & Artifacts
+
+- **SF-only pivot:** MAXXEN core now supports removing Leela/Lc0 from active play (`engines.lc0.enabled = false`, `fusion.mode = "hybrid"` so fusion telemetry/ranker/Syzygy stay active with `w_sf=1.00, w_lc0=0.00` and no Lc0 process/GPU). Added `config/maxxen_sf.toml` (SF19-only baseline), `config/maxxen_sf_dev.toml` (final SF-only release profile: internal official Stockfish `dev-20261229-8af363cd` 4T/512 MB MPV1 MO30, 5-piece Syzygy, ranker off), `scripts/fetch_stockfish_dev.py` (pinned asset download + SHA-256 + UCI check), and `scripts/run_sprt.py` options `--internal-sf-exe`, `--sf-eval-file`, `--sf-only`/`--no-lc0-enabled`, `--opp-syzygy-dir`.
+- **Chosen SF-only profile:** internal official `Stockfish dev-20261229-8af363cd` 4T/512 MB MPV1 + 5-piece Syzygy (Maxxen root fusion), ranker OFF, Lc0 OFF. Local paired 40g comparison (same slices s0..s16) favored MPV1+Syzygy (14W/21D/5L, +79.53 Elo, LLR +0.544) over MPV3+mp1raw+Syzygy (14W/14D/12L, +17.39, LLR +0.062); dedicated SF-only ranker evaluation showed no meaningful uplift over SF top-1+Syzygy and was not promoted.
+- **CPU-only SF-dev vs SF19 SPRT (disclosure: internal official Stockfish dev-20261229-8af363cd vs opponent Stockfish 19; equal 4T/512 MB MPV1, ranker/Syzygy off in Kaggle kernels):** v13 64 g main arm 21W/36D/7L (60.94%, +77.25 Elo, LLR +0.937); v14 96 g main arm 37W/37D/22L (57.81%, +54.74 Elo, LLR +0.648); v15 96 g main arm 35W/41D/20L (57.81%, +54.74 Elo, LLR +0.697); **pooled v13..v16 main dev-eq 328 g crossed the +2.944 SPRT upper bound: 119W/150D/59L (59.15%, +64.28 Elo CI95 [+36.82,+92.56], CuteChess BayesElo LLR +3.044)**; v16 k1 (s140/s144/s148) was already running and completes the 360 g pool. Wrapper control SF19-vs-SF19 112 g (v12..v16) = 28W/57D/27L (50.45%, LLR -0.037). **Scope:** the +2.944 crossing applies only to this documented equal-resource 1 s/move UHO-200 profile comparing internal official SF dev-20261229-8af363cd vs opponent SF19 (different versions; no Syzygy on either side; not full LTC, not vs full-strength Leela). Full tables, slice coverage, local 5-piece Syzygy arm (160 g: 50W/77D/33L, +37.05 Elo CI95 [-1.56,+76.60], LLR +0.824, CI includes 0 → directional only), negative SF-only ranker result and caveats are in [M7 Report](docs/M7_REPORT.md).
+- **Protected profiles unchanged:** `config/maxxen.toml`, `config/maxxen_gpu.toml`, `config/baselines.lock`, `models/maxxen1.0.0.ranker`, and `models/maxxen1.0.0.deep_bt4.ranker` are untouched.
 
 ## Verification
 
