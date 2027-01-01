@@ -26,27 +26,27 @@ from pathlib import Path, PurePosixPath
 from typing import Optional
 
 # BEGIN AUTO-PIN (managed by scripts/update_stockfish_dev.py; do not edit by hand)
-RELEASE_TAG = "stockfish-dev-20261229-8af363cd"
+RELEASE_TAG = "stockfish-dev-20270101-f520c97e"
 RELEASE_BASE_URL = (
     "https://github.com/official-stockfish/Stockfish/releases/download/" + RELEASE_TAG
 )
-EXPECTED_UCI_ID = "id name Stockfish dev-20261229-8af363cd"
+EXPECTED_UCI_ID = "id name Stockfish dev-20270101-f520c97e"
 ASSETS = {
     "windows": {
         "url": f"{RELEASE_BASE_URL}/stockfish-windows-x86-64-universal.zip",
         "archive_name": "stockfish-windows-x86-64-universal.zip",
-        "archive_sha256": "f54186860c57a50cd9d80dd975185eebaf0d153e2aafe6fbfc7c1b57461c7195",
+        "archive_sha256": "02da9aa7d4f2230e770972489de1b752de588ec4ee70d028ebb424e56d9887f6",
         "member_name": "stockfish-windows-x86-64-universal.exe",
-        "binary_sha256": "fd752b941da0bce87eb580b8b35ff412706e869c360e19ea9228e61655bb4a99",
+        "binary_sha256": "f45c1a3113be0366f2842e9e022300d627a69bfa0a4c19b758c125d8f35d7052",
         "dest_parts": ("engines", "stockfish-dev", "stockfish.exe"),
         "needs_chmod": False,
     },
     "linux": {
         "url": f"{RELEASE_BASE_URL}/stockfish-linux-x86-64-universal.tar.gz",
         "archive_name": "stockfish-linux-x86-64-universal.tar.gz",
-        "archive_sha256": "0b2b3c7bb28414ed1ff662e2175b36a06e145dfb9c71119dd281ad8eb72bb406",
+        "archive_sha256": "0430dc94f28b99434e177c3539f7e0c763af6421b8646a69fe8ae7e2c3516318",
         "member_name": "stockfish-linux-x86-64-universal",
-        "binary_sha256": "873e5e9e483132cba958b79f098acee315cb85eec5183ea537dcf056b428812c",
+        "binary_sha256": "91b8aba434c8492fc78cd0b4be285f326e2ebef13143eb28b7d3006dfc5317fd",
         "dest_parts": ("engines", "stockfish-dev", "stockfish"),
         "needs_chmod": True,
     },
